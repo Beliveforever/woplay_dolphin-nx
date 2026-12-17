@@ -5,8 +5,9 @@
 # linking against this interface library will cause targets to enable PCH
 add_library(use_pch INTERFACE)
 
-# Uncomment this return to disable PCH
-#return()
+if(CMAKE_DISABLE_PRECOMPILE_HEADERS)
+  return()
+endif()
 
 add_library(build_pch pch.h pch.cpp)
 

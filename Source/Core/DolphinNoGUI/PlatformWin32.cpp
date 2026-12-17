@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "DolphinNoGUI/Platform.h"
+#ifdef WOPLAY_WINDOWS
+#include "DolphinNoGUI/WoPlay.h"
+#endif
 
 #include "Core/Config/MainSettings.h"
 #include "Core/ConfigManager.h"
@@ -39,6 +42,9 @@ private:
   void ProcessEvents();
 
   HWND m_hwnd{};
+#ifdef WOPLAY_WINDOWS
+  bool m_menu = false;
+#endif
 
   int m_window_x = Config::Get(Config::MAIN_RENDER_WINDOW_XPOS);
   int m_window_y = Config::Get(Config::MAIN_RENDER_WINDOW_YPOS);
@@ -125,6 +131,10 @@ void PlatformWin32::MainLoop()
     Core::HostDispatchJobs(Core::System::GetInstance());
     ProcessEvents();
     UpdateWindowPosition();
+#ifdef WOPLAY_WINDOWS
+    if (WoPlay::Update(m_hwnd, std::exchange(m_menu, false)))
+      Stop();
+#endif
 
     // TODO: Is this sleep appropriate?
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -198,6 +208,14 @@ LRESULT PlatformWin32::WndProc(const HWND hwnd, const UINT msg, const WPARAM wPa
   break;
 
   case WM_KEYDOWN:
+#ifdef WOPLAY_WINDOWS
+    if ((wParam == VK_F1 || wParam == VK_ESCAPE) && _wgetenv(L"WOPLAY_DATA_ROOT"))
+    {
+      if (!(lParam & (1 << 30)))
+        platform->m_menu = true;
+      break;
+    }
+#endif
     if (wParam == VK_ESCAPE)
       platform->RequestShutdown();
     break;

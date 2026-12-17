@@ -8,7 +8,7 @@
 namespace DolphinSwitch::FrameGeneration
 {
 // Lossless.dll in the folder homebrew share, looked for before Dolphin's own.
-constexpr const char* SHARED_DLL_PATH = "sdmc:/config/lsfg/Lossless.dll";
+constexpr const char* SHARED_DLL_PATH = "sdmc:/WoPlay/system/common/lsfg/Lossless.dll";
 constexpr const char* DLL_PATH = "sdmc:/switch/dolphin/lsfg/Lossless.dll";
 
 // The Lossless.dll in use: the shared one when it is there, else Dolphin's own.

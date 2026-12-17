@@ -53,8 +53,7 @@ void ShareDll()
 {
   if (File::Exists(SHARED_DLL_PATH) || !File::IsFile(DLL_PATH))
     return;
-  ::mkdir("sdmc:/config", 0777);
-  ::mkdir("sdmc:/config/lsfg", 0777);
+  (void)File::CreateFullPath(SHARED_DLL_PATH);
   if (std::rename(DLL_PATH, SHARED_DLL_PATH) == 0)
     ::rmdir("sdmc:/switch/dolphin/lsfg");
 }

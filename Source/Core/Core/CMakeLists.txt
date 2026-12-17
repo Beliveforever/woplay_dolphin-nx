@@ -1,3 +1,10 @@
+if(MSVC AND CMAKE_DISABLE_PRECOMPILE_HEADERS)
+  # Supply the declarations normally included by the shared Windows PCH.
+  set_property(SOURCE HW/DVD/AMMediaboard.cpp IOS/Network/Socket.cpp IOS/Network/SSL.cpp
+               PowerPC/GDBStub.cpp APPEND PROPERTY COMPILE_OPTIONS /FIwinsock2.h)
+  set_property(SOURCE HW/Triforce/FZeroAX.cpp APPEND PROPERTY COMPILE_OPTIONS /FIfunctional)
+endif()
+
 add_library(core
   AchievementManager.cpp
   AchievementManager.h

@@ -1,0 +1,48 @@
+{
+  "id": "dolphin",
+  "name": "Dolphin",
+  "nro": "dolphin.nro",
+  "version": "1.0.5",
+  "settings": "../../config/cores/dolphin/settings.json",
+  "system_dir": "dolphin",
+  "systems": [
+    {
+      "slug": "gamecube",
+      "title": "Nintendo GameCube",
+      "short_title": "GC",
+      "extensions": [
+        ".iso",
+        ".gcm",
+        ".rvz",
+        ".gcz",
+        ".wia",
+        ".ciso",
+        ".dol",
+        ".elf"
+      ],
+      "disc_based": true
+    },
+    {
+      "slug": "wii",
+      "title": "Nintendo Wii",
+      "short_title": "Wii",
+      "extensions": [
+        ".iso",
+        ".wbfs",
+        ".rvz",
+        ".gcz",
+        ".wia",
+        ".ciso",
+        ".wad",
+        ".dol",
+        ".elf"
+      ],
+      "disc_based": true
+    }
+  ],
+  "displayPresetOptions": [
+    "Resolution",
+    "ShowFPS",
+    "LSFG"
+  ]
+}

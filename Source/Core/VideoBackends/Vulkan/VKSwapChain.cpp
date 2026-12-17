@@ -1,3 +1,6 @@
+#if defined(__SWITCH__) && !defined(__SWITCH2__)
+#include "../../../../../GBAStationEX/tools/cores/native/nx_module.h"
+#endif
 // Copyright 2016 Dolphin Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -506,6 +509,10 @@ bool SwapChain::CreateSwapChain()
 
   // Now destroy the old swap chain, since it's been recreated.
   // We can do this immediately since all work should have been completed before calling resize.
+#if defined(__SWITCH__) && !defined(__SWITCH2__)
+  wo_nx_surface(swap_chain_info.imageFormat, swap_chain_info.imageExtent.width,
+                swap_chain_info.imageExtent.height);
+#endif
   if (old_swap_chain != VK_NULL_HANDLE)
     vkDestroySwapchainKHR(g_vulkan_context->GetDevice(), old_swap_chain, nullptr);
 

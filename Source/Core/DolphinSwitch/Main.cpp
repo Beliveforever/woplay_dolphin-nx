@@ -1,3 +1,7 @@
+#if defined(__SWITCH__) && !defined(__SWITCH2__)
+#include "../../../../GBAStationEX/tools/cores/native/nx_module.h"
+#include "Common/Logging/LogManager.h"
+#endif
 // Copyright 2026 Dolphin Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -1276,6 +1280,15 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
       }
     }
 #else
+#ifndef __SWITCH2__
+    if (wo_nx_active())
+    {
+      Config::SetCurrent(Config::MAIN_GFX_BACKEND, std::string("Vulkan"));
+      Config::SetCurrent(Config::GFX_EFB_SCALE, std::clamp(std::atoi(wo_option("Resolution", "1")), 1, 3));
+      Config::SetCurrent(Config::GFX_SHOW_FPS, std::string_view(wo_option("ShowFPS", "0")) == "1");
+      Config::SetCurrent(Config::GFX_LSFG_ENABLED, std::string_view(wo_option("LSFG", "0")) == "1");
+    }
+#endif
     if (Config::Get(Config::MAIN_GFX_BACKEND) == "Deko3D")
     {
       Config::Save();
@@ -1374,6 +1387,17 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
       RemoveWiiTouchPointerOverride();
   });
 
+#ifndef __SWITCH2__
+  const auto refresh_slots = [] {
+    unsigned mask = 0;
+    for (int i = 1; i <= 10; ++i)
+      if (State::GetUnixTimeOfSlot(i))
+        mask |= 1u << (i - 1);
+    wo_nx_slots(10, mask);
+  };
+  if (wo_nx_active())
+    refresh_slots();
+#endif
   PadState runtime_pad{};
   const Result hid_result = hidInitialize();
   const bool host_hid_initialized = R_SUCCEEDED(hid_result);
@@ -1512,6 +1536,13 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
       Core::SetState(system, Core::State::Running);
     }
 
+#ifndef __SWITCH2__
+    static bool menu_was_open = false;
+    const bool menu_open = wo_nx_paused();
+    if (menu_was_open && !menu_open)
+      refresh_slots();
+    menu_was_open = menu_open;
+#endif
     bool stop_to_launcher = false;
     for (DolphinSwitch::RuntimeOverlay::Action& action :
          DolphinSwitch::RuntimeOverlay::TakeActions())
@@ -1840,7 +1871,14 @@ int main(int argc, char** argv)
   }
 
   File::SetSysDirectory("romfs:");
+#ifndef __SWITCH2__
+  if (wo_nx_open("dolphin") < 0)
+    return EXIT_FAILURE;
+  Common::ScopeGuard session_guard([] { wo_nx_close(nullptr); });
+  UICommon::SetUserDirectory(wo_nx_active() ? wo_system_dir() : "sdmc:/switch/dolphin");
+#else
   UICommon::SetUserDirectory("sdmc:/switch/dolphin");
+#endif
   (void)File::CreateDirs(File::GetUserPath(D_CONFIG_IDX));
   // The SDL launcher must remain single-threaded. A game can temporarily
   // override these defaults through its graphics settings.
@@ -1862,7 +1900,39 @@ int main(int argc, char** argv)
   }
 
   sockets_initialized = R_SUCCEEDED(socketInitializeDefault());
+#ifndef __SWITCH2__
+  if (wo_nx_active())
+  {
+    File::SetUserPath(D_STATESAVES_IDX, std::string(wo_state_dir()) + "/");
+    File::SetUserPath(D_GCUSER_IDX, std::string(wo_save_dir()) + "/GC/");
+    File::SetUserPath(D_WIIROOT_IDX, std::string(wo_save_dir()) + "/Wii/");
+  }
+#endif
   UICommon::Init();
+#ifndef __SWITCH2__
+  if (wo_nx_active() && woplay_core_log_enabled(4))
+  {
+    using namespace Common::Log;
+    struct WoLogListener final : LogListener
+    {
+      void Log(LogLevel level, const char* message) override
+      {
+        const int severity = level == LogLevel::LERROR ? 4 : level == LogLevel::LWARNING ? 3 :
+                             level == LogLevel::LDEBUG ? 1 : 2;
+        woplay_core_log(severity, "dolphin", message);
+      }
+    };
+    if (auto* logs = LogManager::GetInstance())
+    {
+      logs->RegisterListener(LogListener::LOG_WINDOW_LISTENER, std::make_unique<WoLogListener>());
+      logs->EnableListener(LogListener::LOG_WINDOW_LISTENER, true);
+      logs->SetConfigLogLevel(woplay_core_log_enabled(1) ? LogLevel::LDEBUG :
+                              woplay_core_log_enabled(2) ? LogLevel::LINFO : LogLevel::LWARNING);
+      for (int i = 0; i < static_cast<int>(LogType::NUMBER_OF_LOGS); ++i)
+        logs->SetEnable(static_cast<LogType>(i), true);
+    }
+  }
+#endif
   Common::ScopeGuard ui_common_guard([] { UICommon::Shutdown(); });
   if (Config::Get(Config::RA_ENABLED))
     AchievementManager::GetInstance().Init(nullptr);
@@ -1894,6 +1964,10 @@ int main(int argc, char** argv)
   std::optional<DolphinSwitch::LaunchRequest> direct_request = runtime_request->game;
 #else
   std::optional<DolphinSwitch::LaunchRequest> direct_request = GetDirectLaunchRequest(argc, argv);
+#ifndef __SWITCH2__
+  if (wo_nx_active())
+    direct_request.emplace().path = wo_rom();
+#endif
 #endif
   std::string launcher_message =
       update_recovery_ok ? std::string{} : "Update recovery failed: " + update_recovery_error;
@@ -1958,6 +2032,13 @@ int main(int argc, char** argv)
     // (back to the launcher's GL)
     if (!result.exit_application && !result.restart_launcher)
       nx2MesaGpuRecover();
+#endif
+#ifndef __SWITCH2__
+    if (wo_nx_active())
+    {
+      wo_nx_close(result.launcher_message.empty() ? nullptr : result.launcher_message.c_str());
+      break;
+    }
 #endif
     if (result.exit_application)
       break;

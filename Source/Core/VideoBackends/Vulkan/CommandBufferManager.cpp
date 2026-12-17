@@ -1,3 +1,6 @@
+#if defined(__SWITCH__) && !defined(__SWITCH2__)
+#include "../../../../../GBAStationEX/tools/cores/native/nx_module.h"
+#endif
 // Copyright 2016 Dolphin Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -494,6 +497,15 @@ void CommandBufferManager::SubmitCommandBuffer(u32 command_buffer_index,
 
 #ifdef __SWITCH__
     m_last_present_result = LSFG::Present(g_vulkan_context->GetPresentQueue(), present_info);
+#ifndef __SWITCH2__
+    if (m_last_present_result == VK_SUCCESS && wo_nx_active())
+    {
+      const auto& ctx = *g_vulkan_context;
+      wo_nx_present(ctx.GetVulkanInstance(), ctx.GetPhysicalDevice(), ctx.GetDevice(),
+                    ctx.GetPresentQueue(), ctx.GetGraphicsQueueFamilyIndex(),
+                    (unsigned long long)present_swap_chain, (void (*)())vkGetInstanceProcAddr);
+    }
+#endif
 #else
     m_last_present_result = vkQueuePresentKHR(g_vulkan_context->GetPresentQueue(), &present_info);
 #endif

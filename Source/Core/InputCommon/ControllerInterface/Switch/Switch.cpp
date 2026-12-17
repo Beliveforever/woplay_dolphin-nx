@@ -1,3 +1,6 @@
+#if defined(__SWITCH__) && !defined(__SWITCH2__)
+#include "../../../../../../GBAStationEX/tools/cores/native/nx_module.h"
+#endif
 // Copyright 2026 Dolphin Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -423,6 +426,10 @@ public:
   {
     std::lock_guard lock{m_mutex};
     u64 buttons = padGetButtons(&m_pad);
+#ifndef __SWITCH2__
+    if (wo_nx_active())
+      return wo_nx_paused() ? 0 : m_npad_id == HidNpadIdType_No1 ? wo_nx_buttons(buttons) : buttons;
+#endif
     if (!m_filter_runtime_overlay_chord)
       return buttons;
 
@@ -446,7 +453,18 @@ public:
   HidAnalogStickState GetStick(unsigned stick) const override
   {
     std::lock_guard lock{m_mutex};
-    return padGetStickPos(&m_pad, stick);
+    auto value = padGetStickPos(&m_pad, stick);
+#ifndef __SWITCH2__
+    if (wo_nx_paused())
+      return {};
+    if (wo_nx_active() && m_npad_id == HidNpadIdType_No1)
+    {
+      const auto left = padGetStickPos(&m_pad, 0);
+      const auto right = padGetStickPos(&m_pad, 1);
+      wo_nx_stick(stick, padGetButtons(&m_pad), left.x, left.y, right.x, right.y, &value.x, &value.y);
+    }
+#endif
+    return value;
   }
 
   ControlState GetTrigger(unsigned trigger) const override

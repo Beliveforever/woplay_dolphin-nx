@@ -12,6 +12,11 @@ endif()
 
 if(WIN32)
   target_sources(dolphin-nogui PRIVATE PlatformWin32.cpp)
+  option(WOPLAY_WINDOWS "Launch WoPlay desktop sessions" OFF)
+  if(WOPLAY_WINDOWS)
+    target_compile_definitions(dolphin-nogui PRIVATE WOPLAY_WINDOWS)
+    target_sources(dolphin-nogui PRIVATE WoPlay.cpp WoPlay.h)
+  endif()
 endif()
 
 if(APPLE)

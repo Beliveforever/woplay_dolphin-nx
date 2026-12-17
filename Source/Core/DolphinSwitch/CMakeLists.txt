@@ -94,6 +94,8 @@ if(DOLPHIN_SWITCH2)
   target_link_libraries(dolphin-switch PRIVATE kaihen)
 else()
   target_link_libraries(dolphin-switch PRIVATE libusbhsfs)
+  include("${CMAKE_SOURCE_DIR}/../GBAStationEX/tools/cores/native/nx_module.cmake")
+  woplay_switch_module(dolphin-switch)
 endif()
 
 target_link_options(dolphin-switch PRIVATE

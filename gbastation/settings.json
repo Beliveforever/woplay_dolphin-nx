@@ -1,0 +1,251 @@
+{
+  "core_id": "dolphin",
+  "display_name": "Dolphin",
+  "tabs": [
+    {
+      "name": "画面",
+      "sections": [
+        {
+          "title": "Vulkan · 下次启动生效",
+          "options": [
+            {
+              "key": "Resolution",
+              "label": "内部分辨率",
+              "type": "enum",
+              "default": "1",
+              "choices": [
+                {
+                  "value": "1",
+                  "label": "1× 原生"
+                },
+                {
+                  "value": "2",
+                  "label": "2×"
+                },
+                {
+                  "value": "3",
+                  "label": "3×"
+                }
+              ]
+            },
+            {
+              "key": "ShowFPS",
+              "label": "显示帧率",
+              "type": "enum",
+              "default": "0",
+              "choices": [
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "LSFG",
+              "label": "LSFG 补帧",
+              "type": "enum",
+              "default": "0",
+              "choices": [
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ],
+              "description": "需要共享补帧组件。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "按键",
+      "sections": [
+        {
+          "title": "手柄按键",
+          "options": [
+            {
+              "key": "Pad1/A",
+              "label": "A",
+              "type": "binding",
+              "default": "A"
+            },
+            {
+              "key": "Pad1/B",
+              "label": "B / 2",
+              "type": "binding",
+              "default": "B"
+            },
+            {
+              "key": "Pad1/X",
+              "label": "X / 1",
+              "type": "binding",
+              "default": "X"
+            },
+            {
+              "key": "Pad1/Y",
+              "label": "Y",
+              "type": "binding",
+              "default": "Y"
+            },
+            {
+              "key": "Pad1/StickL",
+              "label": "L3 / HOME",
+              "type": "binding",
+              "default": "StickL"
+            },
+            {
+              "key": "Pad1/StickR",
+              "label": "R3 / 摇晃",
+              "type": "binding",
+              "default": "StickR"
+            },
+            {
+              "key": "Pad1/L",
+              "label": "L / C",
+              "type": "binding",
+              "default": "L"
+            },
+            {
+              "key": "Pad1/R",
+              "label": "R",
+              "type": "binding",
+              "default": "R"
+            },
+            {
+              "key": "Pad1/ZL",
+              "label": "Nunchuk Z",
+              "type": "binding",
+              "default": "ZL"
+            },
+            {
+              "key": "Pad1/ZR",
+              "label": "Z / B",
+              "type": "binding",
+              "default": "ZR"
+            },
+            {
+              "key": "Pad1/Plus",
+              "label": "START / +",
+              "type": "binding",
+              "default": "Plus"
+            },
+            {
+              "key": "Pad1/Minus",
+              "label": "SELECT / −",
+              "type": "binding",
+              "default": "Minus"
+            },
+            {
+              "key": "Pad1/Left",
+              "label": "十字键左",
+              "type": "binding",
+              "default": "Left"
+            },
+            {
+              "key": "Pad1/Up",
+              "label": "十字键上",
+              "type": "binding",
+              "default": "Up"
+            },
+            {
+              "key": "Pad1/Right",
+              "label": "十字键右",
+              "type": "binding",
+              "default": "Right"
+            },
+            {
+              "key": "Pad1/Down",
+              "label": "十字键下",
+              "type": "binding",
+              "default": "Down"
+            }
+          ]
+        },
+        {
+          "title": "快捷键",
+          "options": [
+            {
+              "key": "Hotkeys/OpenPauseMenu",
+              "label": "暂停菜单",
+              "type": "binding",
+              "default": "StickL+StickR"
+            },
+            {
+              "key": "Hotkeys/SaveSelectedSaveState",
+              "label": "快速存档（档位 1）",
+              "type": "binding",
+              "default": "None"
+            },
+            {
+              "key": "Hotkeys/LoadSelectedSaveState",
+              "label": "快速读档（档位 1）",
+              "type": "binding",
+              "default": "None"
+            }
+          ]
+        },
+        {
+          "title": "摇杆方向",
+          "options": [
+            {
+              "key": "Pad1/LStickUp",
+              "label": "左摇杆上",
+              "type": "binding",
+              "default": "LStickUp"
+            },
+            {
+              "key": "Pad1/LStickDown",
+              "label": "左摇杆下",
+              "type": "binding",
+              "default": "LStickDown"
+            },
+            {
+              "key": "Pad1/LStickLeft",
+              "label": "左摇杆左",
+              "type": "binding",
+              "default": "LStickLeft"
+            },
+            {
+              "key": "Pad1/LStickRight",
+              "label": "左摇杆右",
+              "type": "binding",
+              "default": "LStickRight"
+            },
+            {
+              "key": "Pad1/RStickUp",
+              "label": "右摇杆上",
+              "type": "binding",
+              "default": "RStickUp"
+            },
+            {
+              "key": "Pad1/RStickDown",
+              "label": "右摇杆下",
+              "type": "binding",
+              "default": "RStickDown"
+            },
+            {
+              "key": "Pad1/RStickLeft",
+              "label": "右摇杆左",
+              "type": "binding",
+              "default": "RStickLeft"
+            },
+            {
+              "key": "Pad1/RStickRight",
+              "label": "右摇杆右",
+              "type": "binding",
+              "default": "RStickRight"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

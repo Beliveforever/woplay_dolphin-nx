@@ -1,3 +1,6 @@
+#if defined(__SWITCH__) && !defined(__SWITCH2__)
+#include "../../../../GBAStationEX/tools/cores/native/nx_module.h"
+#endif
 // Copyright 2026 Dolphin Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -272,6 +275,20 @@ void RefreshStateInfo()
   }
 }
 
+#ifndef __SWITCH2__
+void UpdateWoPlayCheats()
+{
+  if (!wo_nx_active())
+    return;
+  std::vector<WoMenuItem> items{{"启用金手指", s_cheats_enabled, 0}};
+  for (const auto& code : s_ar_codes)
+    items.push_back({code.name.c_str(), code.enabled, static_cast<int>(items.size())});
+  for (const auto& code : s_gecko_codes)
+    items.push_back({code.name.c_str(), code.enabled, static_cast<int>(items.size())});
+  wo_nx_cheats(items.data(), items.size());
+}
+#endif
+
 void LoadCheats()
 {
   s_ar_codes.clear();
@@ -286,6 +303,9 @@ void LoadCheats()
       SConfig::LoadDefaultGameIni(s_game_id, static_cast<u16>(s_revision));
   s_ar_codes = ActionReplay::LoadCodes(default_ini, local_ini);
   s_gecko_codes = Gecko::LoadCodes(default_ini, local_ini);
+#ifndef __SWITCH2__
+  UpdateWoPlayCheats();
+#endif
 }
 
 bool IsHardcoreActive()
@@ -1498,6 +1518,10 @@ void UpdateInput(std::uint64_t down, std::uint64_t held, bool gamecube_adapter, 
   if (!s_initialized)
     return;
 
+#ifndef __SWITCH2__
+  if (wo_nx_active() && s_page != Page::Alert)
+    return;
+#endif
   if (s_capture_until_release.load(std::memory_order_relaxed))
   {
     if (held != 0 || ciface::Switch::GetTouchscreenState().pressed)
@@ -1560,6 +1584,28 @@ std::vector<Action> TakeActions()
 {
   std::lock_guard lock{s_mutex};
   std::vector<Action> result;
+#ifndef __SWITCH2__
+  if (wo_nx_active())
+  {
+    int i = 0;
+    switch (wo_nx_action(&i))
+    {
+    case WoExit: result.push_back({ActionType::StopToLauncher}); break;
+    case WoReset:
+    case WoRestart: result.push_back({ActionType::Reset}); break;
+    case WoSave: result.push_back({ActionType::SaveState, i}); break;
+    case WoLoad: result.push_back({ActionType::LoadState, i}); break;
+    case WoCheat:
+      result.push_back({i ? ActionType::ToggleCheat : ActionType::ToggleCheats, i - 1});
+      break;
+    default: break;
+    }
+    static bool changed = false;
+    if (changed)
+      UpdateWoPlayCheats();
+    changed = !result.empty();
+  }
+#endif
   result.reserve(s_actions.size());
   while (!s_actions.empty())
   {

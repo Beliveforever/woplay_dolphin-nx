@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "DolphinNoGUI/Platform.h"
+#ifdef WOPLAY_WINDOWS
+#include "DolphinNoGUI/WoPlay.h"
+#endif
 
 #include <OptionParser.h>
 #include <csignal>
@@ -269,7 +272,13 @@ int main(const int argc, char* argv[])
   const WindowSystemInfo wsi = s_platform->GetWindowSystemInfo();
 
   UICommon::SetUserDirectory(user_directory);
+#ifdef WOPLAY_WINDOWS
+  WoPlay::Paths();
+#endif
   UICommon::Init();
+#ifdef WOPLAY_WINDOWS
+  WoPlay::Configure();
+#endif
   UICommon::InitControllers(wsi);
 
   Common::ScopeGuard ui_common_guard([] {
@@ -326,12 +335,20 @@ int main(const int argc, char* argv[])
 int wmain(int, wchar_t*[], wchar_t*[])
 {
   std::vector<std::string> args = Common::CommandLineToUtf8Argv(GetCommandLineW());
+#ifdef WOPLAY_WINDOWS
+  if (!WoPlay::Open(args))
+    return 1;
+#endif
   const int argc = static_cast<int>(args.size());
   std::vector<char*> argv(args.size());
   for (size_t i = 0; i < args.size(); ++i)
     argv[i] = args[i].data();
 
-  return main(argc, argv.data());
+  const int result = main(argc, argv.data());
+#ifdef WOPLAY_WINDOWS
+  WoPlay::Close(result);
+#endif
+  return result;
 }
 
 #undef main
