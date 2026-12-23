@@ -20,6 +20,7 @@
 #include <lsfg/backend/cache_load.hpp>
 #include <lsfg/backend/layout.hpp>
 #include <lsfg/backend/schedule.hpp>
+#include <lsfg/backend/waves.hpp>
 #include <lsfg/common/cache_format.hpp>
 #include <lsfg/common/cache_store.hpp>
 #include <lsfg/common/dksh.hpp>
@@ -61,7 +62,12 @@ static_assert(backend::max_storage_slots <= DK_NUM_IMAGE_BINDINGS);
 
 constexpr DT DISPLAY_INTERVAL = std::chrono::nanoseconds(1'000'000'000 / 60);
 
+#ifdef __SWITCH2__
+constexpr u64 MEMORY_BUDGET = 256 * 1024 * 1024;
+#else
 constexpr u64 MEMORY_BUDGET = 128 * 1024 * 1024;
+#endif
+constexpr u32 UNIFORM_RING_SLOTS = 4;
 
 constexpr u32 NO_IMAGE = ~0u;
 
@@ -166,9 +172,11 @@ public:
 
   bool Initialize();
 
-  bool Generate(const AbstractTexture* frame, const MathUtil::Rectangle<int>& rect) override;
+  u32 Generate(const AbstractTexture* frame, const MathUtil::Rectangle<int>& rect,
+               const float* timestamps, u32 count) override;
   const AbstractTexture* GetGeneratedFrame(u32 index) const override;
   u32 GetGeneratedFrameCount() const override { return m_graph_config.generated_frames; }
+  bool Failed() const override { return m_failed; }
 #ifdef __SWITCH2__
   // One refresh: at 120 Hz a 60 FPS game gets a generated frame in between.
   DT GetDisplayInterval() const override
@@ -182,6 +190,7 @@ public:
 
 private:
   bool LoadChain();
+  bool RebuildGraph(u32 flow_denominator);
   bool LoadModules();
 
   bool Allocate(u32 width, u32 height);
@@ -189,10 +198,12 @@ private:
   bool AllocateImages();
   void WriteDescriptors();
   void WriteUniformBuffers();
+  void UpdateUniformSlot(u32 ring_slot, const float* timestamps, u32 count);
 
   const DkImage* GetChainImage(u32 index) const;
 
-  bool Record(DkCmdBuf cmdbuf, u32 dispatch, u32 phase);
+  void Emit(DkCmdBuf cmdbuf, const backend::DispatchBinding& binding, u32 ring_slot);
+  bool Record(DkCmdBuf cmdbuf, u32 dispatch, u32 phase, u32 ring_slot);
   void Barrier(DkCmdBuf cmdbuf, u32 invalidate);
   void MarkImage(u32 image, u8 hazard);
 
@@ -204,6 +215,7 @@ private:
   graph::Config m_graph_config;
   lsfg::cache::Loaded m_cache;
   backend::Schedule m_schedule;
+  std::vector<std::vector<backend::waves::Step>> m_waves;
 
   dk::UniqueMemBlock m_code_memory;
   std::vector<DkShader> m_shaders;
@@ -225,16 +237,27 @@ private:
 
   u32 m_frame = 0;
   u32 m_frames_since_reset = 0;
+  u32 m_uniform_ring_cursor = 0;
+  u32 m_requested_flow_denominator = 4;
+  bool m_request_fp16 = false;
+  bool m_use_fp16 = false;
   bool m_failed = false;
 };
 
 DKFrameGenerator::DKFrameGenerator(const FrameGenerationConfig& config)
     : m_graph_config{
           .performance = config.performance,
-          .generated_frames = config.multiplier - 1,
+          .generated_frames =
+              std::clamp(config.multiplier > 1 ? config.multiplier - 1 : 1u, 1u,
+                         graph::max_generated_frames),
           .flow_numerator = 1,
           .flow_denominator = config.flow_scale,
-      }
+      },
+      m_requested_flow_denominator(std::max(config.flow_scale, 1u))
+#ifdef __SWITCH2__
+      ,
+      m_request_fp16(config.fp16)
+#endif
 {
 }
 
@@ -261,15 +284,42 @@ bool DKFrameGenerator::Initialize()
 
 bool DKFrameGenerator::LoadChain()
 {
-  const std::string directory = FrameGeneration::GetCacheDirectory(m_graph_config.performance);
-  if (const lsfg::ErrorCode code = lsfg::cache::read(directory, m_cache); !lsfg::succeeded(code))
+  FrameGeneration::PreparedCacheEntry prepared;
+  if (FrameGeneration::GetCachedPrepared(m_graph_config.performance, m_request_fp16, prepared) &&
+      prepared.loaded)
   {
-    Fail(code == lsfg::ErrorCode::cache_missing ?
-             "its shaders are missing. Relaunch the game to rebuild them." :
-             fmt::format("its shaders could not be read ({}). Relaunch the game to rebuild them.",
-                         lsfg::error_name(code)));
-    return false;
+    m_cache = *prepared.loaded;
+    m_use_fp16 = prepared.used_fp16;
   }
+  else
+  {
+    m_use_fp16 = false;
+    const std::string directory = FrameGeneration::GetCacheDirectory(m_graph_config.performance, false);
+    if (const lsfg::ErrorCode code = lsfg::cache::read(directory, m_cache); !lsfg::succeeded(code))
+    {
+      Fail(code == lsfg::ErrorCode::cache_missing ?
+               "its shaders are missing. Relaunch the game to rebuild them." :
+               fmt::format("its shaders could not be read ({}). Relaunch the game to rebuild them.",
+                           lsfg::error_name(code)));
+      return false;
+    }
+  }
+
+  if (!RebuildGraph(m_requested_flow_denominator))
+    return false;
+
+  INFO_LOG_FMT(VIDEO,
+               "Frame generation: {} modules, {} dispatches, cap {}x, {}, cycle of {}, {} frames "
+               "of warm-up ({})",
+               m_cache.passes.size(), m_cache.graph.dispatches.size(),
+               m_graph_config.generated_frames + 1u, m_use_fp16 ? "fp16" : "fp32", m_schedule.cycle,
+               m_schedule.warmup_frames, m_waves.empty() ? "graph order" : "waves");
+  return true;
+}
+
+bool DKFrameGenerator::RebuildGraph(u32 flow_denominator)
+{
+  m_graph_config.flow_denominator = std::max(flow_denominator, 1u);
 
   if (const lsfg::ErrorCode code = graph::build(m_graph_config, m_cache.graph);
       !lsfg::succeeded(code))
@@ -306,10 +356,19 @@ bool DKFrameGenerator::LoadChain()
     return false;
   }
 
-  INFO_LOG_FMT(VIDEO,
-               "Frame generation: {} modules, {} dispatches, cycle of {} and {} frames of warm-up",
-               m_cache.passes.size(), m_cache.graph.dispatches.size(), m_schedule.cycle,
-               m_schedule.warmup_frames);
+  m_waves.assign(m_schedule.cycle, {});
+  for (u32 phase = 0; phase < m_schedule.cycle; ++phase)
+  {
+    std::vector<backend::waves::Step> plain;
+    if (!backend::waves::build(m_cache.graph, phase, m_waves[phase]) ||
+        !backend::waves::same_result(m_cache.graph, phase, m_waves[phase]) ||
+        !backend::waves::graph_order(m_cache.graph, phase, plain) ||
+        backend::waves::waits(m_waves[phase]) > backend::waves::waits(plain))
+    {
+      m_waves.clear();
+      break;
+    }
+  }
   return true;
 }
 
@@ -370,14 +429,36 @@ bool DKFrameGenerator::Allocate(u32 width, u32 height)
 {
   ReleaseAllocation();
 
-  const backend::Request request{
-      .config = m_graph_config,
-      .precision = lsfg::cache::Precision::high,
-      .output = {width, height},
-      .memory_budget_bytes = MEMORY_BUDGET,
-  };
+  // Start from the requested flow scale. If a small 1x internal resolution (e.g. 608x456)
+  // causes a coarse flow pyramid level to round down to 0, automatically relax flow_denominator
+  // (4 -> 2 -> 1) so frame generation still runs without failing.
+  u32 denom = m_requested_flow_denominator;
   backend::Rejection why;
-  if (!backend::accept(m_cache, request, m_plan, why))
+  bool accepted = false;
+  while (true)
+  {
+    if (m_graph_config.flow_denominator != denom && !RebuildGraph(denom))
+      return false;
+
+    const backend::Request request{
+        .config = m_graph_config,
+        .precision = m_use_fp16 ? lsfg::cache::Precision::low : lsfg::cache::Precision::high,
+        .output = {width, height},
+        .memory_budget_bytes = MEMORY_BUDGET,
+    };
+    if (backend::accept(m_cache, request, m_plan, why))
+    {
+      accepted = true;
+      break;
+    }
+    if (why.code == lsfg::ErrorCode::unsupported && denom > 1u)
+    {
+      denom = denom > 2u ? 2u : 1u;
+      continue;
+    }
+    break;
+  }
+  if (!accepted)
   {
     Fail(why.code == lsfg::ErrorCode::out_of_memory ?
              fmt::format("a {}x{} frame needs more memory than it is allowed. Lower the internal "
@@ -385,6 +466,12 @@ bool DKFrameGenerator::Allocate(u32 width, u32 height)
                          width, height) :
              fmt::format("the chain cannot run at {}x{} ({})", width, height, why.reason));
     return false;
+  }
+  if (denom != m_requested_flow_denominator)
+  {
+    INFO_LOG_FMT(VIDEO,
+                 "Frame generation: relaxed flow scale 1/{} -> 1/{} for {}x{} output",
+                 m_requested_flow_denominator, denom, width, height);
   }
 
   if (m_plan.max_scratch_bytes_per_warp > PER_WARP_SCRATCH_MEMORY_SIZE)
@@ -425,10 +512,10 @@ bool DKFrameGenerator::Allocate(u32 width, u32 height)
       DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached, "frame generation descriptors");
   if (m_plan.uniform_buffers != 0)
   {
-    m_uniform_memory =
-        CreateBlock(static_cast<u64>(m_plan.uniform_buffers) * backend::uniform_buffer_stride,
-                    DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached,
-                    "frame generation uniform buffers");
+    m_uniform_memory = CreateBlock(static_cast<u64>(UNIFORM_RING_SLOTS) * m_plan.uniform_buffers *
+                                       backend::uniform_buffer_stride,
+                                   DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached,
+                                   "frame generation uniform buffers");
   }
   if (!m_descriptor_memory || (m_plan.uniform_buffers != 0 && !m_uniform_memory))
   {
@@ -445,7 +532,9 @@ bool DKFrameGenerator::Allocate(u32 width, u32 height)
 
   m_width = width;
   m_height = height;
+  m_frame = 0;
   m_frames_since_reset = 0;
+  m_uniform_ring_cursor = 0;
 
   INFO_LOG_FMT(VIDEO, "Frame generation: allocated {} KiB over {} images at {}x{}",
                m_image_memory ? m_image_memory.getSize() / 1024 : 0, m_plan.owned_images, width,
@@ -578,14 +667,40 @@ void DKFrameGenerator::WriteDescriptors()
 
 void DKFrameGenerator::WriteUniformBuffers()
 {
-  if (!m_uniform_memory)
+  if (!m_uniform_memory || m_plan.uniform_buffers == 0)
     return;
 
   u8* buffers = static_cast<u8*>(m_uniform_memory.getCpuAddr());
-  for (u32 i = 0; i < m_plan.uniform_buffers; ++i)
+  const u32 slot_stride = m_plan.uniform_buffers * backend::uniform_buffer_stride;
+  for (u32 ring = 0; ring < UNIFORM_RING_SLOTS; ++ring)
   {
-    const graph::ConstantBuffer contents = graph::constant_buffer(i, m_graph_config);
-    std::memcpy(buffers + i * backend::uniform_buffer_stride, &contents, sizeof(contents));
+    for (u32 i = 0; i < m_plan.uniform_buffers; ++i)
+    {
+      const graph::ConstantBuffer contents = graph::constant_buffer(i, m_graph_config);
+      std::memcpy(buffers + ring * slot_stride + i * backend::uniform_buffer_stride, &contents,
+                  sizeof(contents));
+    }
+  }
+}
+
+void DKFrameGenerator::UpdateUniformSlot(u32 ring_slot, const float* timestamps, u32 count)
+{
+  if (!m_uniform_memory || m_plan.uniform_buffers == 0)
+    return;
+
+  u8* buffers = static_cast<u8*>(m_uniform_memory.getCpuAddr());
+  const u32 slot_offset = ring_slot * m_plan.uniform_buffers * backend::uniform_buffer_stride;
+  const u32 n = std::min(count, m_graph_config.generated_frames);
+  for (u32 i = 0; i < n; ++i)
+  {
+    const u32 buf_idx = 1u + i;
+    if (buf_idx >= m_plan.uniform_buffers)
+      break;
+    graph::ConstantBuffer contents = graph::constant_buffer(buf_idx, m_graph_config);
+    if (timestamps)
+      contents.timestamp = std::clamp(timestamps[i], 0.05f, 0.95f);
+    std::memcpy(buffers + slot_offset + buf_idx * backend::uniform_buffer_stride, &contents,
+                sizeof(contents));
   }
 }
 
@@ -620,7 +735,46 @@ void DKFrameGenerator::MarkImage(u32 image, u8 hazard)
   m_hazards[image] |= hazard;
 }
 
-bool DKFrameGenerator::Record(DkCmdBuf cmdbuf, u32 dispatch, u32 phase)
+void DKFrameGenerator::Emit(DkCmdBuf cmdbuf, const backend::DispatchBinding& binding, u32 ring_slot)
+{
+  const DkShader* shader = &m_shaders[binding.pass];
+  dkCmdBufBindShaders(cmdbuf, DkStageFlag_Compute, &shader, 1);
+
+  std::array<DkResHandle, backend::max_texture_slots> textures{};
+  u32 texture_slots = 0;
+  for (u32 i = 0; i < binding.texture_count; ++i)
+  {
+    const backend::TextureBinding& texture = binding.textures[i];
+    textures[texture.slot] = dkMakeTextureHandle(texture.descriptor, texture.sampler);
+    texture_slots = std::max(texture_slots, texture.slot + 1);
+  }
+  if (texture_slots != 0)
+    dkCmdBufBindTextures(cmdbuf, DkStage_Compute, 0, textures.data(), texture_slots);
+
+  std::array<DkResHandle, backend::max_storage_slots> storages{};
+  u32 storage_slots = 0;
+  for (u32 i = 0; i < binding.storage_count; ++i)
+  {
+    const backend::StorageBinding& storage = binding.storages[i];
+    storages[storage.slot] = dkMakeImageHandle(storage.descriptor);
+    storage_slots = std::max(storage_slots, storage.slot + 1);
+  }
+  if (storage_slots != 0)
+    dkCmdBufBindImages(cmdbuf, DkStage_Compute, 0, storages.data(), storage_slots);
+
+  if (binding.uniform_slot != backend::no_slot)
+  {
+    const u32 slot_offset = ring_slot * m_plan.uniform_buffers * backend::uniform_buffer_stride;
+    dkCmdBufBindUniformBuffer(cmdbuf, DkStage_Compute, binding.uniform_slot,
+                              m_uniform_memory.getGpuAddr() + slot_offset +
+                                  binding.uniform_buffer * backend::uniform_buffer_stride,
+                              backend::uniform_buffer_stride);
+  }
+
+  dkCmdBufDispatchCompute(cmdbuf, binding.groups_x, binding.groups_y, 1);
+}
+
+bool DKFrameGenerator::Record(DkCmdBuf cmdbuf, u32 dispatch, u32 phase, u32 ring_slot)
 {
   backend::DispatchBinding binding;
   if (const lsfg::ErrorCode code =
@@ -654,55 +808,32 @@ bool DKFrameGenerator::Record(DkCmdBuf cmdbuf, u32 dispatch, u32 phase)
   for (u32 i = 0; i < binding.storage_count; ++i)
     MarkImage(binding.storages[i].image, HAZARD_WRITTEN);
 
-  const DkShader* shader = &m_shaders[binding.pass];
-  dkCmdBufBindShaders(cmdbuf, DkStageFlag_Compute, &shader, 1);
-
-  std::array<DkResHandle, backend::max_texture_slots> textures{};
-  u32 texture_slots = 0;
-  for (u32 i = 0; i < binding.texture_count; ++i)
-  {
-    const backend::TextureBinding& texture = binding.textures[i];
-    textures[texture.slot] = dkMakeTextureHandle(texture.descriptor, texture.sampler);
-    texture_slots = std::max(texture_slots, texture.slot + 1);
-  }
-  if (texture_slots != 0)
-    dkCmdBufBindTextures(cmdbuf, DkStage_Compute, 0, textures.data(), texture_slots);
-
-  std::array<DkResHandle, backend::max_storage_slots> storages{};
-  u32 storage_slots = 0;
-  for (u32 i = 0; i < binding.storage_count; ++i)
-  {
-    const backend::StorageBinding& storage = binding.storages[i];
-    storages[storage.slot] = dkMakeImageHandle(storage.descriptor);
-    storage_slots = std::max(storage_slots, storage.slot + 1);
-  }
-  if (storage_slots != 0)
-    dkCmdBufBindImages(cmdbuf, DkStage_Compute, 0, storages.data(), storage_slots);
-
-  if (binding.uniform_slot != backend::no_slot)
-  {
-    dkCmdBufBindUniformBuffer(cmdbuf, DkStage_Compute, binding.uniform_slot,
-                              m_uniform_memory.getGpuAddr() +
-                                  binding.uniform_buffer * backend::uniform_buffer_stride,
-                              backend::uniform_buffer_stride);
-  }
-
-  dkCmdBufDispatchCompute(cmdbuf, binding.groups_x, binding.groups_y, 1);
+  Emit(cmdbuf, binding, ring_slot);
   return true;
 }
 
-bool DKFrameGenerator::Generate(const AbstractTexture* frame, const MathUtil::Rectangle<int>& rect)
+u32 DKFrameGenerator::Generate(const AbstractTexture* frame, const MathUtil::Rectangle<int>& rect,
+                               const float* timestamps, u32 count)
 {
   if (m_failed || rect.GetWidth() <= 0 || rect.GetHeight() <= 0)
-    return false;
+    return 0;
 
   const u32 width = static_cast<u32>(rect.GetWidth());
   const u32 height = static_cast<u32>(rect.GetHeight());
   if ((width != m_width || height != m_height) && !Allocate(width, height))
   {
     ReleaseAllocation();
-    return false;
+    return 0;
   }
+
+  const bool ready_after = (m_frames_since_reset + 1u) > m_schedule.warmup_frames;
+  const u32 active_stages =
+      ready_after ? std::min(count, m_graph_config.generated_frames) : 0u;
+  const u32 ring_slot = m_uniform_ring_cursor;
+  m_uniform_ring_cursor = (m_uniform_ring_cursor + 1u) % UNIFORM_RING_SLOTS;
+
+  if (active_stages > 0u)
+    UpdateUniformSlot(ring_slot, timestamps, active_stages);
 
   const DkCmdBuf cmdbuf = g_dk_command_buffer_mgr->GetCurrentCommandBuffer();
 
@@ -724,25 +855,68 @@ bool DKFrameGenerator::Generate(const AbstractTexture* frame, const MathUtil::Re
   dkCmdBufBindSamplerDescriptorSet(
       cmdbuf, m_descriptor_memory.getGpuAddr() + m_descriptors.image_descriptors * DESCRIPTOR_SIZE,
       backend::sampler_descriptor_count);
-  dkCmdBufBarrier(cmdbuf, DkBarrier_Full, DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);
-  for (const u32 image : m_hazard_images)
-    m_hazards[image] = 0;
-  m_hazard_images.clear();
-
+  dkCmdBufBarrier(cmdbuf, DkBarrier_Full,
+                  DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors |
+                      DkInvalidateFlags_Shader);
   bool recorded = true;
-  for (u32 dispatch = 0; recorded && dispatch < m_cache.graph.dispatches.size(); ++dispatch)
-    recorded = Record(cmdbuf, dispatch, m_frame);
+  if (m_frame < m_waves.size() && m_waves[m_frame].size() == m_cache.graph.dispatches.size())
+  {
+    bool pending_wait = false;
+    u32 pending_invalidate = 0;
+    for (const backend::waves::Step& step : m_waves[m_frame])
+    {
+      if (step.wait)
+      {
+        pending_wait = true;
+        if (step.invalidate)
+          pending_invalidate |= DkInvalidateFlags_Image;
+      }
+      // Always run stage 0 (prepass: mipmaps/alpha/beta) so temporal optical-flow history stays
+      // coherent; only run generation stages 1..active_stages requested by the scheduler.
+      if (m_cache.graph.dispatches[step.dispatch].stage > active_stages)
+        continue;
+      if (pending_wait)
+      {
+        dkCmdBufBarrier(cmdbuf, DkBarrier_Primitives, pending_invalidate);
+        pending_wait = false;
+        pending_invalidate = 0;
+      }
+      backend::DispatchBinding binding;
+      if (const lsfg::ErrorCode code =
+              backend::bind(m_cache, m_plan, m_descriptors, step.dispatch, m_frame, binding);
+          !lsfg::succeeded(code))
+      {
+        Fail(fmt::format("dispatch {} cannot be bound ({})", step.dispatch, lsfg::error_name(code)));
+        recorded = false;
+        break;
+      }
+      Emit(cmdbuf, binding, ring_slot);
+    }
+  }
+  else
+  {
+    for (const u32 image : m_hazard_images)
+      m_hazards[image] = 0;
+    m_hazard_images.clear();
+
+    for (u32 dispatch = 0; recorded && dispatch < m_cache.graph.dispatches.size(); ++dispatch)
+    {
+      if (m_cache.graph.dispatches[dispatch].stage > active_stages)
+        continue;
+      recorded = Record(cmdbuf, dispatch, m_frame, ring_slot);
+    }
+  }
 
   dkCmdBufBarrier(cmdbuf, DkBarrier_Primitives,
                   DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);
   DKStateTracker::GetInstance()->InvalidateCachedState();
 
   if (!recorded)
-    return false;
+    return 0;
 
   m_frame = (m_frame + 1) % m_schedule.cycle;
   ++m_frames_since_reset;
-  return m_frames_since_reset > m_schedule.warmup_frames;
+  return active_stages;
 }
 
 const AbstractTexture* DKFrameGenerator::GetGeneratedFrame(u32 index) const
