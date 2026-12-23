@@ -1153,7 +1153,7 @@ public:
       for (std::size_t i = 0; i < PLAYER_COUNT; ++i)
       {
         const auto key = "JoyCon" + std::to_string(i + 1);
-        const char* layout = wo_option(key.c_str(), "auto");
+        const char* layout = wo_option(key.c_str(), "0");
         if (*layout >= '0' && *layout <= '3')
           Config::SetCurrent(GetJoyConLayoutInfo(i), *layout - '0');
       }

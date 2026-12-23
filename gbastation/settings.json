@@ -60,12 +60,8 @@
               "key": "GFX_ASPECT_RATIO",
               "label": "画面比例",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "自动"
@@ -85,19 +81,27 @@
                 {
                   "value": "6",
                   "label": "方形像素"
+                },
+                {
+                  "value": "custom",
+                  "label": "自定义"
                 }
-              ]
+              ],
+              "layout_editor": true
+            },
+            {
+              "key": "WoPlay/CustomFrame",
+              "type": "string",
+              "label": "自定义画面",
+              "editor_only": true,
+              "default": ""
             },
             {
               "key": "GFX_VSYNC",
               "label": "垂直同步",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -112,12 +116,8 @@
               "key": "GFX_WIDESCREEN_HACK",
               "label": "强制宽屏补丁",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -132,12 +132,8 @@
               "key": "GFX_CROP_TO_ASPECT_RATIO",
               "label": "裁切黑边",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -152,12 +148,8 @@
               "key": "GFX_ENHANCE_OUTPUT_RESAMPLING",
               "label": "输出缩放",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "默认"
@@ -192,12 +184,8 @@
               "key": "GFX_ENHANCE_POST_SHADER",
               "label": "Dolphin 后处理",
               "type": "enum",
-              "default": "auto",
+              "default": "",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "",
                   "label": "关闭"
@@ -405,12 +393,8 @@
               "key": "GFX_MSAA",
               "label": "抗锯齿采样",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "1",
                   "label": "关闭"
@@ -433,12 +417,8 @@
               "key": "GFX_SSAA",
               "label": "超采样抗锯齿",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -453,12 +433,8 @@
               "key": "GFX_ENHANCE_MAX_ANISOTROPY",
               "label": "各向异性过滤",
               "type": "enum",
-              "default": "auto",
+              "default": "-1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "-1",
                   "label": "游戏默认"
@@ -489,12 +465,8 @@
               "key": "GFX_ENHANCE_FORCE_TEXTURE_FILTERING",
               "label": "纹理过滤",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "游戏默认"
@@ -513,12 +485,8 @@
               "key": "GFX_ENABLE_PIXEL_LIGHTING",
               "label": "逐像素光照",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -533,12 +501,8 @@
               "key": "GFX_DISABLE_FOG",
               "label": "关闭雾效",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -553,12 +517,8 @@
               "key": "GFX_ENHANCE_FORCE_TRUE_COLOR",
               "label": "强制真彩色",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -573,12 +533,8 @@
               "key": "GFX_ENHANCE_DISABLE_COPY_FILTER",
               "label": "禁用复制滤镜",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -593,12 +549,8 @@
               "key": "GFX_ENHANCE_ARBITRARY_MIPMAP_DETECTION",
               "label": "自动检测多级纹理",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -613,12 +565,8 @@
               "key": "GFX_HACK_VERTEX_ROUNDING",
               "label": "顶点取整",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -638,12 +586,8 @@
               "key": "GFX_HIRES_TEXTURES",
               "label": "加载高清纹理",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -659,12 +603,8 @@
               "key": "GFX_CACHE_HIRES_TEXTURES",
               "label": "预加载高清纹理",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -680,12 +620,8 @@
               "key": "GFX_MODS_ENABLE",
               "label": "启用图形模组",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -711,12 +647,8 @@
               "key": "GFX_SHADER_COMPILATION_MODE",
               "label": "着色器编译",
               "type": "enum",
-              "default": "auto",
+              "default": "3",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "同步编译"
@@ -739,12 +671,8 @@
               "key": "GFX_SAFE_TEXTURE_CACHE_COLOR_SAMPLES",
               "label": "纹理缓存精度",
               "type": "enum",
-              "default": "auto",
+              "default": "128",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "安全"
@@ -763,12 +691,8 @@
               "key": "GFX_WAIT_FOR_SHADERS_BEFORE_STARTING",
               "label": "启动前编译着色器",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -783,12 +707,8 @@
               "key": "GFX_SHADER_CACHE",
               "label": "着色器缓存",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -803,12 +723,8 @@
               "key": "GFX_SAVE_TEXTURE_CACHE_TO_STATE",
               "label": "即时存档包含纹理缓存",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -823,12 +739,8 @@
               "key": "GFX_ENABLE_GPU_TEXTURE_DECODING",
               "label": "GPU 纹理解码",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -843,12 +755,8 @@
               "key": "GFX_HACK_FAST_TEXTURE_SAMPLING",
               "label": "快速纹理采样",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -863,12 +771,8 @@
               "key": "GFX_FAST_DEPTH_CALC",
               "label": "快速深度计算",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -883,12 +787,8 @@
               "key": "GFX_HACK_BBOX_ENABLE",
               "label": "包围盒计算",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -903,12 +803,8 @@
               "key": "GFX_HACK_VI_SKIP",
               "label": "跳过垂直消隐间隔",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -928,12 +824,8 @@
               "key": "GFX_HACK_EFB_ACCESS_ENABLE",
               "label": "允许 CPU 访问 EFB",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -948,12 +840,8 @@
               "key": "GFX_HACK_EFB_DEFER_INVALIDATION",
               "label": "延迟 EFB 缓存失效",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -968,12 +856,8 @@
               "key": "GFX_HACK_EFB_EMULATE_FORMAT_CHANGES",
               "label": "模拟 EFB 格式变化",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -988,12 +872,8 @@
               "key": "GFX_HACK_COPY_EFB_SCALED",
               "label": "按分辨率缩放 EFB 副本",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -1008,12 +888,8 @@
               "key": "GFX_HACK_SKIP_EFB_COPY_TO_RAM",
               "label": "仅复制 EFB 到显存",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -1028,12 +904,8 @@
               "key": "GFX_HACK_DEFER_EFB_COPIES",
               "label": "延迟 EFB 复制",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -1048,12 +920,8 @@
               "key": "GFX_HACK_SKIP_XFB_COPY_TO_RAM",
               "label": "仅复制 XFB 到显存",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -1068,12 +936,8 @@
               "key": "GFX_HACK_IMMEDIATE_XFB",
               "label": "立即输出 XFB",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -1088,12 +952,8 @@
               "key": "GFX_HACK_SKIP_DUPLICATE_XFBS",
               "label": "跳过重复的 XFB",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -1120,12 +980,8 @@
               "key": "GFX_CC_CORRECT_COLOR_SPACE",
               "label": "校正色彩空间",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -1140,12 +996,8 @@
               "key": "GFX_CC_GAME_COLOR_SPACE",
               "label": "游戏色彩空间",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "NTSC 美版"
@@ -1164,12 +1016,8 @@
               "key": "GFX_CC_CORRECT_GAMMA",
               "label": "校正伽马",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -1184,12 +1032,8 @@
               "key": "GFX_CC_GAME_GAMMA",
               "label": "游戏伽马",
               "type": "enum",
-              "default": "auto",
+              "default": "2.35",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "2.2",
                   "label": "2.2"
@@ -1248,12 +1092,8 @@
               "key": "GFX_CC_SDR_DISPLAY_GAMMA_SRGB",
               "label": "使用 sRGB 显示伽马",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -1268,12 +1108,8 @@
               "key": "GFX_CC_SDR_DISPLAY_CUSTOM_GAMMA",
               "label": "自定义显示伽马",
               "type": "enum",
-              "default": "auto",
+              "default": "2.2",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "2.2",
                   "label": "2.2"
@@ -1300,12 +1136,8 @@
               "key": "GFX_ENHANCE_HDR_OUTPUT",
               "label": "HDR 输出",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -1321,12 +1153,8 @@
               "key": "GFX_CC_HDR_PAPER_WHITE_NITS",
               "label": "HDR 纸白亮度（尼特）",
               "type": "enum",
-              "default": "auto",
+              "default": "203",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "80",
                   "label": "80"
@@ -1374,12 +1202,8 @@
               "key": "GFX_STEREO_MODE",
               "label": "立体模式",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -1406,12 +1230,8 @@
               "key": "GFX_STEREO_DEPTH",
               "label": "立体深度",
               "type": "enum",
-              "default": "auto",
+              "default": "20",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "0"
@@ -1462,12 +1282,8 @@
               "key": "GFX_STEREO_CONVERGENCE",
               "label": "会聚距离",
               "type": "enum",
-              "default": "auto",
+              "default": "20",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "0"
@@ -1514,12 +1330,8 @@
               "key": "GFX_STEREO_SWAP_EYES",
               "label": "交换左右眼",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -1534,12 +1346,8 @@
               "key": "GFX_STEREO_PER_EYE_RESOLUTION_FULL",
               "label": "每眼全分辨率",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -1582,12 +1390,8 @@
               "key": "GFX_LSFG_MODE",
               "label": "补帧模式",
               "type": "enum",
-              "default": "auto",
+              "default": "adaptive",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "adaptive",
                   "label": "自适应"
@@ -1602,12 +1406,8 @@
               "key": "GFX_LSFG_MULTIPLIER",
               "label": "固定倍率",
               "type": "enum",
-              "default": "auto",
+              "default": "2",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "2",
                   "label": "2"
@@ -1626,12 +1426,8 @@
               "key": "GFX_LSFG_TARGET_FPS",
               "label": "目标帧率",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "自动"
@@ -1646,12 +1442,8 @@
               "key": "GFX_LSFG_FLOW_SCALE",
               "label": "光流分辨率",
               "type": "enum",
-              "default": "auto",
+              "default": "0.25",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0.25",
                   "label": "四分之一"
@@ -1670,12 +1462,8 @@
               "key": "GFX_LSFG_PERFORMANCE_MODE",
               "label": "性能模式",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -1695,12 +1483,8 @@
               "key": "GFX_MAKO_SCALER",
               "label": "MAKO 缩放",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -1715,12 +1499,8 @@
               "key": "GFX_MAKO_SHARPNESS",
               "label": "锐化强度",
               "type": "enum",
-              "default": "auto",
+              "default": "50",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "0%"
@@ -1811,12 +1591,8 @@
               "key": "GFX_MAKO_SMAA",
               "label": "SMAA 抗锯齿",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -1837,6 +1613,49 @@
       "displayTab": "补帧与锐化"
     },
     {
+      "name": "遮罩",
+      "pausePage": "display",
+      "displayTab": "遮罩",
+      "sections": [
+        {
+          "title": "遮罩",
+          "options": [
+            {
+              "key": "overlayEnabled",
+              "label": "启用遮罩",
+              "type": "bool",
+              "default": false,
+              "overlay_control": true
+            },
+            {
+              "key": "overlayPath",
+              "label": "遮罩 PNG 路径",
+              "type": "string",
+              "default": "",
+              "overlay_control": true
+            },
+            {
+              "key": "overlayLayer",
+              "label": "遮罩层级",
+              "type": "enum",
+              "default": "above",
+              "choices": [
+                {
+                  "value": "above",
+                  "label": "游戏画面上层"
+                },
+                {
+                  "value": "below",
+                  "label": "游戏画面下层"
+                }
+              ],
+              "overlay_control": true
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "Switch",
       "sections": [
         {
@@ -1846,12 +1665,8 @@
               "key": "MAIN_SWITCH_TOUCHSCREEN_POINTER",
               "label": "触屏控制 Wii 指针",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -1866,12 +1681,8 @@
               "key": "MAIN_SWITCH_TOUCHSCREEN_CLICK",
               "label": "触摸时按下 A 键",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -1891,12 +1702,8 @@
               "key": "JoyCon1",
               "label": "1P 手柄",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "自动"
@@ -1919,12 +1726,8 @@
               "key": "JoyCon2",
               "label": "2P 手柄",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "自动"
@@ -1947,12 +1750,8 @@
               "key": "JoyCon3",
               "label": "3P 手柄",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "自动"
@@ -1975,12 +1774,8 @@
               "key": "JoyCon4",
               "label": "4P 手柄",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "自动"
@@ -2008,12 +1803,8 @@
               "key": "MAIN_EMULATE_SKYLANDER_PORTAL",
               "label": "启用传送门",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -2028,8 +1819,7 @@
               "key": "MAIN_SKYLANDERS_PATH",
               "label": "玩偶文件目录",
               "type": "string",
-              "default": "",
-              "description": "留空时沿用 Dolphin 设置。"
+              "default": ""
             }
           ]
         },
@@ -2040,12 +1830,8 @@
               "key": "MAIN_SWITCH_GBA_SCREENS",
               "label": "GBA 窗口",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "隐藏"
@@ -2064,12 +1850,8 @@
               "key": "MAIN_SWITCH_GBA_SCREEN_CORNER",
               "label": "GBA 窗口位置",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "左上"
@@ -2092,47 +1874,38 @@
               "key": "MAIN_GBA_BIOS_PATH",
               "label": "GBA BIOS 路径",
               "type": "string",
-              "default": "",
-              "description": "留空时沿用 Dolphin 设置。"
+              "default": ""
             },
             {
               "key": "GBA_ROM_1",
               "label": "1P 卡带路径",
               "type": "string",
-              "default": "",
-              "description": "留空时沿用 Dolphin 设置。"
+              "default": ""
             },
             {
               "key": "GBA_ROM_2",
               "label": "2P 卡带路径",
               "type": "string",
-              "default": "",
-              "description": "留空时沿用 Dolphin 设置。"
+              "default": ""
             },
             {
               "key": "GBA_ROM_3",
               "label": "3P 卡带路径",
               "type": "string",
-              "default": "",
-              "description": "留空时沿用 Dolphin 设置。"
+              "default": ""
             },
             {
               "key": "GBA_ROM_4",
               "label": "4P 卡带路径",
               "type": "string",
-              "default": "",
-              "description": "留空时沿用 Dolphin 设置。"
+              "default": ""
             },
             {
               "key": "MAIN_GBA_SAVES_IN_ROM_PATH",
               "label": "存档放在卡带旁",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -2160,12 +1933,8 @@
               "key": "MAIN_CPU_CORE",
               "label": "CPU 引擎",
               "type": "enum",
-              "default": "auto",
+              "default": "jit",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "jit",
                   "label": "JIT"
@@ -2178,19 +1947,14 @@
                   "value": "0",
                   "label": "解释器"
                 }
-              ],
-              "description": "跟随 Dolphin 时默认使用本机 JIT。"
+              ]
             },
             {
               "key": "MAIN_EMULATION_SPEED",
               "label": "模拟速度",
               "type": "enum",
-              "default": "auto",
+              "default": "1.0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0.25",
                   "label": "25%"
@@ -2233,7 +1997,7 @@
               "key": "MAIN_ENABLE_CHEATS",
               "label": "启用金手指",
               "type": "enum",
-              "default": "1",
+              "default": "0",
               "choices": [
                 {
                   "value": "0",
@@ -2249,12 +2013,8 @@
               "key": "MAIN_CPU_THREAD",
               "label": "双核模式",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -2269,12 +2029,8 @@
               "key": "MAIN_FAST_DISC_SPEED",
               "label": "加快光盘读取",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -2289,12 +2045,8 @@
               "key": "MAIN_MMU",
               "label": "模拟内存管理单元",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -2309,12 +2061,8 @@
               "key": "MAIN_ACCURATE_CPU_CACHE",
               "label": "精确模拟 CPU 缓存",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -2329,12 +2077,8 @@
               "key": "MAIN_CORRECT_TIME_DRIFT",
               "label": "校正时钟漂移",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -2349,12 +2093,8 @@
               "key": "MAIN_PRECISION_FRAME_TIMING",
               "label": "精确帧计时",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -2369,12 +2109,8 @@
               "key": "MAIN_RUSH_FRAME_PRESENTATION",
               "label": "尽早显示画面",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -2389,12 +2125,8 @@
               "key": "MAIN_SMOOTH_EARLY_PRESENTATION",
               "label": "平滑提前显示的帧",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -2414,12 +2146,8 @@
               "key": "MAIN_OVERCLOCK_ENABLE",
               "label": "自定义 CPU 时钟",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -2434,12 +2162,8 @@
               "key": "MAIN_OVERCLOCK",
               "label": "CPU 时钟比例",
               "type": "enum",
-              "default": "auto",
+              "default": "1.0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0.25",
                   "label": "25%"
@@ -2494,12 +2218,8 @@
               "key": "MAIN_VI_OVERCLOCK_ENABLE",
               "label": "自定义 视频接口 时钟",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -2514,12 +2234,8 @@
               "key": "MAIN_VI_OVERCLOCK",
               "label": "视频接口 时钟比例",
               "type": "enum",
-              "default": "auto",
+              "default": "1.0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0.25",
                   "label": "25%"
@@ -2571,6 +2287,53 @@
               ]
             }
           ]
+        },
+        {
+          "title": "即时存档",
+          "options": [
+            {
+              "key": "save_on_exit",
+              "label": "从菜单退出时自动保存",
+              "type": "bool",
+              "default": false
+            },
+            {
+              "key": "CycleMinutes",
+              "label": "循环存档间隔",
+              "type": "enum",
+              "default": "0",
+              "choices": [
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "1 分钟"
+                },
+                {
+                  "value": "3",
+                  "label": "3 分钟"
+                },
+                {
+                  "value": "5",
+                  "label": "5 分钟"
+                },
+                {
+                  "value": "10",
+                  "label": "10 分钟"
+                },
+                {
+                  "value": "15",
+                  "label": "15 分钟"
+                },
+                {
+                  "value": "30",
+                  "label": "30 分钟"
+                }
+              ]
+            }
+          ]
         }
       ]
     },
@@ -2584,12 +2347,8 @@
               "key": "MAIN_AUDIO_VOLUME",
               "label": "音量",
               "type": "enum",
-              "default": "auto",
+              "default": "100",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "0%"
@@ -2640,12 +2399,8 @@
               "key": "MAIN_DSP_HLE",
               "label": "DSP 模式",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "1",
                   "label": "高层模拟"
@@ -2660,12 +2415,8 @@
               "key": "MAIN_AUDIO_LATENCY",
               "label": "延迟（毫秒）",
               "type": "enum",
-              "default": "auto",
+              "default": "20",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "0"
@@ -2712,12 +2463,8 @@
               "key": "MAIN_AUDIO_BUFFER_SIZE",
               "label": "缓冲（毫秒）",
               "type": "enum",
-              "default": "auto",
+              "default": "80",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "16",
                   "label": "16"
@@ -2784,12 +2531,8 @@
               "key": "MAIN_AUDIO_FILL_GAPS",
               "label": "填补音频间隙",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -2804,12 +2547,8 @@
               "key": "MAIN_AUDIO_PRESERVE_PITCH",
               "label": "变速时保持音调",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -2824,12 +2563,8 @@
               "key": "MAIN_AUDIO_MUTE_ON_DISABLED_SPEED_LIMIT",
               "label": "不限速时静音",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -2854,12 +2589,8 @@
               "key": "GCPort1",
               "label": "1P 控制器",
               "type": "enum",
-              "default": "auto",
+              "default": "gc",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "off",
                   "label": "关闭"
@@ -2874,12 +2605,8 @@
               "key": "GCPort2",
               "label": "2P 控制器",
               "type": "enum",
-              "default": "auto",
+              "default": "off",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "off",
                   "label": "关闭"
@@ -2894,12 +2621,8 @@
               "key": "GCPort3",
               "label": "3P 控制器",
               "type": "enum",
-              "default": "auto",
+              "default": "off",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "off",
                   "label": "关闭"
@@ -2914,12 +2637,8 @@
               "key": "GCPort4",
               "label": "4P 控制器",
               "type": "enum",
-              "default": "auto",
+              "default": "off",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "off",
                   "label": "关闭"
@@ -2939,12 +2658,8 @@
               "key": "MAIN_GC_LANGUAGE",
               "label": "系统语言",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "英语"
@@ -2975,12 +2690,8 @@
               "key": "MAIN_SKIP_IPL",
               "label": "跳过开机动画",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -2996,12 +2707,8 @@
               "key": "MAIN_SLOT_A",
               "label": "插槽 A",
               "type": "enum",
-              "default": "auto",
+              "default": "8",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "255",
                   "label": "无设备"
@@ -3025,12 +2732,8 @@
               "key": "MAIN_SLOT_B",
               "label": "插槽 B",
               "type": "enum",
-              "default": "auto",
+              "default": "255",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "255",
                   "label": "无设备"
@@ -3059,12 +2762,8 @@
               "key": "MAIN_SERIAL_PORT_1",
               "label": "SP1 网络设备",
               "type": "enum",
-              "default": "auto",
+              "default": "255",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "255",
                   "label": "关闭"
@@ -3091,33 +2790,26 @@
               "key": "MAIN_BBA_BUILTIN_DNS",
               "label": "HLE DNS",
               "type": "string",
-              "default": "",
-              "description": "留空时沿用 Dolphin 设置。"
+              "default": "3.18.217.27"
             },
             {
               "key": "MAIN_BBA_BUILTIN_IP",
               "label": "HLE 本机 IP",
               "type": "string",
-              "default": "",
-              "description": "留空时沿用 Dolphin 设置。"
+              "default": ""
             },
             {
               "key": "MAIN_BBA_XLINK_IP",
               "label": "XLink Kai 服务器",
               "type": "string",
-              "default": "",
-              "description": "留空时沿用 Dolphin 设置。"
+              "default": "127.0.0.1"
             },
             {
               "key": "MAIN_BBA_XLINK_CHAT_OSD",
               "label": "XLink 聊天提示",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -3132,15 +2824,13 @@
               "key": "MAIN_BBA_TAPSERVER_DESTINATION",
               "label": "宽带适配器服务地址",
               "type": "string",
-              "default": "",
-              "description": "留空时沿用 Dolphin 设置。"
+              "default": "/tmp/dolphin-tap"
             },
             {
               "key": "MAIN_MODEM_TAPSERVER_DESTINATION",
               "label": "调制解调器服务地址",
               "type": "string",
-              "default": "",
-              "description": "留空时沿用 Dolphin 设置。"
+              "default": "/tmp/dolphin-modem-tap"
             }
           ]
         }
@@ -3156,12 +2846,8 @@
               "key": "WiiPort1",
               "label": "1P 控制器",
               "type": "enum",
-              "default": "auto",
+              "default": "nunchuk",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "off",
                   "label": "关闭"
@@ -3192,12 +2878,8 @@
               "key": "WiiPort2",
               "label": "2P 控制器",
               "type": "enum",
-              "default": "auto",
+              "default": "off",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "off",
                   "label": "关闭"
@@ -3228,12 +2910,8 @@
               "key": "WiiPort3",
               "label": "3P 控制器",
               "type": "enum",
-              "default": "auto",
+              "default": "off",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "off",
                   "label": "关闭"
@@ -3264,12 +2942,8 @@
               "key": "WiiPort4",
               "label": "4P 控制器",
               "type": "enum",
-              "default": "auto",
+              "default": "off",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "off",
                   "label": "关闭"
@@ -3305,12 +2979,8 @@
               "key": "SYSCONF_LANGUAGE",
               "label": "系统语言",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "日语"
@@ -3357,12 +3027,8 @@
               "key": "SYSCONF_SOUND_MODE",
               "label": "声道",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "单声道"
@@ -3381,12 +3047,8 @@
               "key": "SYSCONF_WIDESCREEN",
               "label": "宽屏显示",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -3401,12 +3063,8 @@
               "key": "SYSCONF_PROGRESSIVE_SCAN",
               "label": "逐行扫描",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -3421,12 +3079,8 @@
               "key": "SYSCONF_PAL60",
               "label": "PAL 60 Hz",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -3441,12 +3095,8 @@
               "key": "SYSCONF_SCREENSAVER",
               "label": "屏幕保护",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -3461,12 +3111,8 @@
               "key": "MAIN_WII_WIILINK_ENABLE",
               "label": "WiiLink 服务",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -3486,12 +3132,8 @@
               "key": "SYSCONF_SENSOR_BAR_POSITION",
               "label": "感应条位置",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "屏幕下方"
@@ -3506,12 +3148,8 @@
               "key": "SYSCONF_SENSOR_BAR_SENSITIVITY",
               "label": "红外灵敏度",
               "type": "enum",
-              "default": "auto",
+              "default": "3",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "1",
                   "label": "1"
@@ -3538,12 +3176,8 @@
               "key": "SYSCONF_WIIMOTE_MOTOR",
               "label": "震动",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -3558,12 +3192,8 @@
               "key": "MAIN_WIIMOTE_ENABLE_SPEAKER",
               "label": "遥控器扬声器",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -3578,12 +3208,8 @@
               "key": "SYSCONF_SPEAKER_VOLUME",
               "label": "扬声器音量",
               "type": "enum",
-              "default": "auto",
+              "default": "88",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "0"
@@ -3635,12 +3261,8 @@
               "key": "MAIN_WII_SD_CARD",
               "label": "插入 SD 卡",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -3655,12 +3277,8 @@
               "key": "MAIN_ALLOW_SD_WRITES",
               "label": "允许写入",
               "type": "enum",
-              "default": "auto",
+              "default": "1",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -3675,12 +3293,8 @@
               "key": "MAIN_WII_SD_CARD_ENABLE_FOLDER_SYNC",
               "label": "同步 WiiSDSync 文件夹",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "关闭"
@@ -3695,12 +3309,8 @@
               "key": "MAIN_WII_SD_CARD_FILESIZE",
               "label": "新建 SD 卡容量",
               "type": "enum",
-              "default": "auto",
+              "default": "0",
               "choices": [
-                {
-                  "value": "auto",
-                  "label": "跟随 Dolphin"
-                },
                 {
                   "value": "0",
                   "label": "自动"

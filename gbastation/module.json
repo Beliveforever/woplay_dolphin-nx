@@ -41,6 +41,10 @@
     }
   ],
   "displayPresetOptions": [
+    "WoPlay/CustomFrame",
+    "overlayEnabled",
+    "overlayPath",
+    "overlayLayer",
     "Resolution",
     "ShowFPS",
     "GFX_ASPECT_RATIO",
@@ -103,5 +107,6 @@
     "GFX_MAKO_SCALER",
     "GFX_MAKO_SHARPNESS",
     "GFX_MAKO_SMAA"
-  ]
+  ],
+  "discSwap": true
 }

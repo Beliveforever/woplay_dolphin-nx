@@ -6,6 +6,8 @@
 #include "Common/CommonPaths.h"
 #include "Common/EnumMap.h"
 #include "Common/FileUtil.h"
+#include "Common/Image.h"
+#include "Common/WoPlayDisplay.h"
 #include "Common/Profiler.h"
 #include "Common/Timer.h"
 
@@ -479,6 +481,60 @@ void OnScreenUI::DrawChallengesAndLeaderboards()
 #endif  // USE_RETRO_ACHIEVEMENTS
 }
 
+void OnScreenUI::DrawWoPlayOverlay()
+{
+  const auto view = WoPlay::display.load();
+  if (!view)
+    return;
+  if (m_overlay_path != view->overlay)
+  {
+    m_overlay.reset();
+    m_overlay_path = view->overlay;
+    if (m_overlay_path.empty())
+      return;
+    std::string bytes;
+    Common::UniqueBuffer<u8> pixels;
+    u32 width, height;
+    if (!File::ReadFileToString(m_overlay_path, bytes) ||
+        !Common::LoadPNG({reinterpret_cast<const u8*>(bytes.data()), bytes.size()}, &pixels,
+                         &width, &height))
+    {
+      OSD::AddMessage("Could not load overlay PNG");
+      return;
+    }
+    m_overlay = g_gfx->CreateTexture(TextureConfig(width, height, 1, 1, 1,
+        AbstractTextureFormat::RGBA8, 0, AbstractTextureType::Texture_2DArray));
+    if (m_overlay)
+      m_overlay->Load(0, width, height, width, pixels.data(), pixels.size());
+  }
+  if (!m_overlay)
+    return;
+  const ImVec2 size = ImGui::GetIO().DisplaySize;
+  const float fit = std::min(size.x / m_overlay->GetWidth(), size.y / m_overlay->GetHeight());
+  const ImVec2 p{(size.x - m_overlay->GetWidth() * fit) * .5f,
+                 (size.y - m_overlay->GetHeight() * fit) * .5f};
+  auto* draw = ImGui::GetBackgroundDrawList();
+  const auto image = [&] { draw->AddImage(*m_overlay, p, {size.x - p.x, size.y - p.y}); };
+  if (view->above)
+  {
+    image();
+    return;
+  }
+  // The backbuffer already contains the game. Only draw the bezel outside its rectangle.
+  const auto& r = g_presenter->GetTargetRectangle();
+  const auto strip = [&](float x, float y, float right, float bottom) {
+    if (x >= right || y >= bottom)
+      return;
+    draw->PushClipRect({x, y}, {right, bottom}, true);
+    image();
+    draw->PopClipRect();
+  };
+  strip(0, 0, size.x, r.top);
+  strip(0, r.bottom, size.x, size.y);
+  strip(0, r.top, r.left, r.bottom);
+  strip(r.right, r.top, size.x, r.bottom);
+}
+
 void OnScreenUI::Finalize()
 {
   if (s_is_disabled)
@@ -487,6 +543,7 @@ void OnScreenUI::Finalize()
   auto lock = GetImGuiLock();
 
   auto& perf_metrics = Core::System::GetInstance().GetPerfMetrics();
+  DrawWoPlayOverlay();
   perf_metrics.DrawImGuiStats(m_backbuffer_scale);
   DrawDebugText();
   OSD::DrawMessages();

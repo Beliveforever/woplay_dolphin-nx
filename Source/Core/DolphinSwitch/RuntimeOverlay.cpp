@@ -610,6 +610,10 @@ void StateSaveMonitorWorker()
     {
       if (request.slot >= 1 && request.slot <= static_cast<int>(State::NUM_STATES))
         s_state_info[request.slot - 1] = info;
+#ifndef __SWITCH2__
+      if (wo_nx_active())
+        wo_nx_state_saved(request.slot, nullptr);
+#endif
       s_status = "Saved state to slot " + std::to_string(request.slot);
     }
     else
@@ -1942,6 +1946,10 @@ std::vector<Action> TakeActions()
     case WoRestart: result.push_back({ActionType::Reset}); break;
     case WoSave: result.push_back({ActionType::SaveState, i}); break;
     case WoLoad: result.push_back({ActionType::LoadState, i}); break;
+    case WoDisc:
+      if (const char* path = wo_disc_path(i); path && File::Exists(path))
+        result.push_back({ActionType::ChangeDisc, i, path});
+      break;
     case WoCheat:
       result.push_back({i ? ActionType::ToggleCheat : ActionType::ToggleCheats, i - 1});
       break;

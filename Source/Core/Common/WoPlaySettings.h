@@ -19,12 +19,12 @@ namespace WoPlay
 {
 using Option = const char* (*)(const char*, const char*);
 
-// Only explicit overrides go into the current session. Dolphin keeps its game INIs.
+// Apply the selected values to this run only. Keep the native INIs intact.
 template <typename T>
 inline void Apply(Option option, const char* key, const Config::Info<T>& setting)
 {
-  const char* value = option(key, "auto");
-  if (std::string_view(value) == "auto" || (!*value && key != std::string_view("GFX_ENHANCE_POST_SHADER")))
+  const char* value = option(key, "");
+  if (!*value && key != std::string_view("GFX_ENHANCE_POST_SHADER"))
     return;
   if constexpr (std::is_same_v<T, std::string>)
     Config::SetCurrent(setting, std::string(value));
@@ -37,7 +37,7 @@ inline void Apply(Option option, const char* key, const Config::Info<T>& setting
 inline std::string_view PortMode(Option option, bool wii, int player)
 {
   const auto key = std::string(wii ? "WiiPort" : "GCPort") + std::to_string(player + 1);
-  return option(key.c_str(), "auto");
+  return option(key.c_str(), player ? "off" : wii ? "nunchuk" : "gc");
 }
 
 inline void ConfigureSession(Option option, bool wii)
@@ -47,8 +47,6 @@ inline void ConfigureSession(Option option, bool wii)
   for (int i = 0; i < 4; ++i)
   {
     const auto mode = PortMode(option, wii, i);
-    if (mode == "auto")
-      continue;
     Config::SetCurrent(Config::GetInfoForSIDevice(i), mode == "gc" ?
                            SerialInterface::SIDEVICE_GC_CONTROLLER : SerialInterface::SIDEVICE_NONE);
     if (wii)
@@ -134,7 +132,7 @@ inline void ConfigureSession(Option option, bool wii)
   Apply(option, "MAIN_SWITCH_TOUCHSCREEN_POINTER", Config::MAIN_SWITCH_TOUCHSCREEN_POINTER);
   Apply(option, "MAIN_SWITCH_TOUCHSCREEN_CLICK", Config::MAIN_SWITCH_TOUCHSCREEN_CLICK);
 #endif
-  if (std::string_view(option("MAIN_CPU_CORE", "auto")) == "jit")
+  if (std::string_view(option("MAIN_CPU_CORE", "jit")) == "jit")
     Config::SetCurrent(Config::MAIN_CPU_CORE, PowerPC::DefaultCPUCore());
   else
     Apply(option, "MAIN_CPU_CORE", Config::MAIN_CPU_CORE);

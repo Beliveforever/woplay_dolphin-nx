@@ -12,6 +12,7 @@
 #include "Common/FileUtil.h"
 #include "Common/WoPlayPaths.h"
 #include "Common/WoPlaySettings.h"
+#include "Common/WoPlaySession.h"
 #include "Common/StringUtil.h"
 #include "Common/IniFile.h"
 #include "Common/Logging/LogManager.h"
@@ -20,6 +21,7 @@
 #include "Core/Config/MainSettings.h"
 #include "Core/ConfigManager.h"
 #include "Core/Core.h"
+#include "Core/HW/DVD/DVDInterface.h"
 #include "Core/GeckoCode.h"
 #include "Core/GeckoCodeConfig.h"
 #include "Core/HW/GCPad.h"
@@ -131,7 +133,8 @@ std::string Expression(const std::string& binding, int player)
 
 void Settings()
 {
-  Config::SetCurrent(Config::GFX_EFB_SCALE, std::clamp(std::atoi(api->option("Resolution", "1")), 1, 3));
+  UpdateMenuOptions(api->option);
+  Config::SetCurrent(Config::GFX_EFB_SCALE, std::clamp(std::atoi(api->option("Resolution", "1")), 1, 6));
   Config::SetCurrent(Config::GFX_SHOW_FPS, std::string_view(api->option("ShowFPS", "0")) == "1");
   const auto dir = File::GetUserPath(D_CONFIG_IDX);
   File::CreateFullPath(dir);
@@ -143,8 +146,6 @@ void Settings()
     for (int i = 0; i < 4; ++i)
     {
       const auto mode = PortMode(api->option, wii, i);
-      if (i && mode == "auto")
-        continue;
       const auto port = std::to_string(i + 1);
       auto* pad = ini.GetOrCreateSection((wii ? "Wiimote" : "GCPad") + port);
       pad->Set("Device", std::string("DInput/0/Keyboard Mouse"));
@@ -152,7 +153,7 @@ void Settings()
       {
         pad->Set("Source", mode == "gc" || mode == "off" ? 0 : 1);
         pad->Set("Extension", std::string(mode == "classic" ? "Classic" :
-                 mode == "auto" || mode == "nunchuk" ? "Nunchuk" : "None"));
+                 mode == "nunchuk" ? "Nunchuk" : "None"));
         pad->Set("Options/Sideways Wiimote", mode == "side");
       }
       for (auto& b : buttons)
@@ -192,17 +193,18 @@ int Pause(HWND window)
   const auto defaults = SConfig::LoadDefaultGameIni(id, revision);
   auto ar = ActionReplay::LoadCodes(defaults, local);
   auto gecko = Gecko::LoadCodes(defaults, local);
-  std::vector<WoDolphinCheat> codes;
+  const bool enabled = Config::Get(Config::MAIN_ENABLE_CHEATS);
+  std::vector<WoDolphinCheat> codes{{"启用金手指", enabled}};
   for (const auto& code : ar)
     codes.push_back({code.name.c_str(), code.enabled});
   for (const auto& code : gecko)
     codes.push_back({code.name.c_str(), code.enabled});
   unsigned occupied = 0;
-  for (int i = 1; i <= 10; ++i)
+  for (int i = 1; i <= 14; ++i)
     if (State::GetUnixTimeOfSlot(i))
       occupied |= 1u << (i - 1);
-  const int cmd = api->menu(window, occupied, codes.data(), static_cast<unsigned>(codes.size()));
-  size_t index = 0;
+  const int cmd = api->menu(window, id.c_str(), occupied, codes.data(), static_cast<unsigned>(codes.size()));
+  size_t index = 1;
   bool changed = false;
   const auto apply = [&](auto& list) {
     for (auto& code : list)
@@ -218,13 +220,23 @@ int Pause(HWND window)
     File::CreateFullPath(File::GetUserPath(D_GAMESETTINGS_IDX));
     ActionReplay::SaveCodes(&local, ar);
     Gecko::SaveCodes(local, gecko);
-    if (local.Save(path))
+    if (!local.Save(path))
+      api->log(4, "cheats", "Could not save game codes");
+  }
+  if (enabled != codes.front().enabled || (changed && enabled))
+  {
+    Config::SetCurrent(Config::MAIN_ENABLE_CHEATS, true);
+    if (codes.front().enabled)
     {
       ActionReplay::ApplyCodes(ar, id, revision);
       Gecko::SetActiveCodes(gecko, id, revision);
     }
     else
-      api->log(4, "cheats", "Could not save game codes");
+    {
+      ActionReplay::ApplyCodes({}, id, revision);
+      Gecko::SetActiveCodes({}, id, revision);
+      Config::SetCurrent(Config::MAIN_ENABLE_CHEATS, false);
+    }
   }
   Settings();
   Pad::LoadConfig();
@@ -244,7 +256,7 @@ bool Open(std::vector<std::string>& args)
   if (!dll)
     return false;
   using OpenFunction = const WoDesktop* (*)();
-  auto open = reinterpret_cast<OpenFunction>(GetProcAddress(dll, "wo_dolphin_open_v2"));
+  auto open = reinterpret_cast<OpenFunction>(GetProcAddress(dll, "wo_dolphin_open_v3"));
   if (!open || !(api = open()))
     return false;
   args.insert(args.end(), {"-p", "win32", "-u", api->user(), "-e", api->rom()});
@@ -255,6 +267,8 @@ void Paths()
 {
   if (!api)
     return;
+  cheat_directory = api->cheats();
+  File::SetUserPath(D_SCREENSHOTS_IDX, api->screenshots());
   SetPaths(api->platform(), api->save(), api->states(), api->platform_save(), api->bios(),
            api->imported() != 0);
 }
@@ -295,6 +309,7 @@ bool Update(void* hwnd, bool menu)
   auto& sys = Core::System::GetInstance();
   if (Core::GetState(sys) != Core::State::Running)
     return false;
+  Cycle(sys);
   if (presented.exchange(false))
   {
     api->loaded();
@@ -302,7 +317,7 @@ bool Update(void* hwnd, bool menu)
   }
   const auto keys = GetForegroundWindow() == hwnd ? api->shortcuts() : 0;
   if (keys & 2)
-    State::Save(sys, 1);
+    Save(sys, 1);
   if ((keys & 4) && State::GetUnixTimeOfSlot(1))
     State::Load(sys, 1);
   if (!menu && !(keys & 1))
@@ -311,16 +326,21 @@ bool Update(void* hwnd, bool menu)
   api->frame(0);
   const int cmd = Pause(static_cast<HWND>(hwnd));
   if (cmd == 2)
+  {
+    SaveOnExit(sys);
     return true;
+  }
+  if (cmd >= 100)
+  {
+    if (const auto* disc = api->disc(cmd - 100))
+      sys.GetDVDInterface().ChangeDisc(Core::CPUThreadGuard{sys}, std::string(disc));
+  }
   if (cmd == 3)
     sys.GetProcessorInterface().ResetButton_Tap();
-  if (cmd > 20 && cmd <= 30)
-    State::Save(sys, cmd - 20);
-  if (cmd > 40 && cmd <= 50)
+  if (cmd > 20 && cmd <= 34)
+    Save(sys, cmd - 20);
+  if (cmd > 40 && cmd <= 54)
     State::Load(sys, cmd - 40);
-  if (cmd > 60 && cmd <= 70)
-    File::Delete(fmt::format("{}{}.s{:02d}", File::GetUserPath(D_STATESAVES_IDX),
-                             SConfig::GetInstance().GetGameID(), cmd - 60));
   Core::SetState(sys, Core::State::Running);
   return false;
 }

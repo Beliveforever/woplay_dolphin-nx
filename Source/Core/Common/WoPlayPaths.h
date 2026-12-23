@@ -12,6 +12,7 @@ namespace WoPlay
 // Set once before UICommon::Init, including its crash recovery and config callbacks.
 inline bool session_paths = false;
 inline std::string gc_bios;
+inline std::string cheat_directory;
 
 inline void SetPaths(std::string_view platform, const std::string& save, const std::string& states,
                      const std::string& player, const std::string& bios, bool imported)

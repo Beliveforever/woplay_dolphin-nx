@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "VideoCommon/Present.h"
+#include "Common/WoPlayDisplay.h"
 
 #include "Common/ChunkFile.h"
 #include "Core/Config/GraphicsSettings.h"
@@ -834,6 +835,13 @@ void Presenter::UpdateDrawRectangle()
   m_target_rectangle = DolphinSwitch::ScreenLayout::ApplyMain(
       m_target_rectangle, m_backbuffer_width, m_backbuffer_height);
 #endif
+  if (const auto view = WoPlay::display.load(); view && view->width > 0)
+  {
+    m_target_rectangle.left = static_cast<int>(std::round(view->x * win_width));
+    m_target_rectangle.top = static_cast<int>(std::round(view->y * win_height));
+    m_target_rectangle.right = static_cast<int>(std::round((view->x + view->width) * win_width));
+    m_target_rectangle.bottom = static_cast<int>(std::round((view->y + view->height) * win_height));
+  }
 }
 
 std::tuple<float, float> Presenter::ScaleToDisplayAspectRatio(const int width, const int height,

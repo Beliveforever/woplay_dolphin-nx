@@ -36,6 +36,7 @@
 #include "Common/FileUtil.h"
 #include "Common/WoPlayPaths.h"
 #include "Common/WoPlaySettings.h"
+#include "Common/WoPlaySession.h"
 #include "Common/HorizonClocks.h"
 #include "Common/HorizonFastmem.h"
 #include "Common/IniFile.h"
@@ -1286,6 +1287,7 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
     if (wo_nx_active())
     {
       WoPlay::ConfigureSession(wo_option, system.IsWii());
+      WoPlay::UpdateMenuOptions(wo_option);
     }
 #endif
     if (Config::Get(Config::MAIN_GFX_BACKEND) == "Deko3D")
@@ -1357,15 +1359,12 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
         const auto mode = WoPlay::PortMode(wo_option, true, player);
         if (mode == "off" || mode == "gc")
           continue;
-        if (mode != "auto")
-        {
-          ApplyRuntimeControllerMode(&runtime_controllers, player,
-              mode == "classic" ? RuntimeControllerMode::ClassicController :
-              mode == "nunchuk" ? RuntimeControllerMode::WiiRemoteNunchuk :
-              mode == "side" ? RuntimeControllerMode::WiiRemoteSideways :
-                               RuntimeControllerMode::WiiRemote);
-          continue;
-        }
+        ApplyRuntimeControllerMode(&runtime_controllers, player,
+            mode == "classic" ? RuntimeControllerMode::ClassicController :
+            mode == "nunchuk" ? RuntimeControllerMode::WiiRemoteNunchuk :
+            mode == "side" ? RuntimeControllerMode::WiiRemoteSideways :
+                             RuntimeControllerMode::WiiRemote);
+        continue;
       }
 #endif
       if (runtime_controllers.modes[player] != RuntimeControllerMode::GameCube &&
@@ -1406,13 +1405,16 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
 #ifndef __SWITCH2__
   const auto refresh_slots = [] {
     unsigned mask = 0;
-    for (int i = 1; i <= 10; ++i)
+    for (int i = 1; i <= 14; ++i)
       if (State::GetUnixTimeOfSlot(i))
         mask |= 1u << (i - 1);
     wo_nx_slots(10, mask);
   };
   if (wo_nx_active())
+  {
+    wo_nx_dolphin_id(SConfig::GetInstance().GetGameID().c_str());
     refresh_slots();
+  }
 #endif
   PadState runtime_pad{};
   const Result hid_result = hidInitialize();
@@ -1553,11 +1555,13 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
     }
 
 #ifndef __SWITCH2__
-    static bool menu_was_open = false;
-    const bool menu_open = wo_nx_paused();
-    if (menu_was_open && !menu_open)
-      refresh_slots();
-    menu_was_open = menu_open;
+    if (wo_nx_active() && !wo_nx_paused())
+    {
+      if (wo_nx_take_settings_changed())
+        WoPlay::UpdateMenuOptions(wo_option);
+      if (const int slot = WoPlay::Cycle(system))
+        DolphinSwitch::RuntimeOverlay::TrackStateSave(slot, 0);
+    }
 #endif
     bool stop_to_launcher = false;
     for (DolphinSwitch::RuntimeOverlay::Action& action :
@@ -1566,6 +1570,10 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
       switch (action.type)
       {
       case DolphinSwitch::RuntimeOverlay::ActionType::StopToLauncher:
+#ifndef __SWITCH2__
+        if (wo_nx_active())
+          WoPlay::SaveOnExit(system);
+#endif
         stop_to_launcher = true;
         s_session_running.store(false, std::memory_order_release);
         break;
@@ -1577,7 +1585,12 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
         else
         {
           const std::uint64_t previous_timestamp = State::GetUnixTimeOfSlot(action.value);
-          State::Save(system, action.value);
+#ifndef __SWITCH2__
+          if (wo_nx_active())
+            WoPlay::Save(system, action.value);
+          else
+#endif
+            State::Save(system, action.value);
           DolphinSwitch::RuntimeOverlay::TrackStateSave(action.value, previous_timestamp);
         }
         break;
@@ -1614,6 +1627,10 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
         else
         {
           system.GetDVDInterface().ChangeDisc(Core::CPUThreadGuard{system}, action.path);
+#ifndef __SWITCH2__
+          if (wo_nx_active())
+            wo_nx_disc(action.value);
+#endif
         }
         break;
       case DolphinSwitch::RuntimeOverlay::ActionType::ToggleCheats:
@@ -1919,6 +1936,8 @@ int main(int argc, char** argv)
 #ifndef __SWITCH2__
   if (wo_nx_active())
   {
+    WoPlay::cheat_directory = wo_cheat_dir();
+    File::SetUserPath(D_SCREENSHOTS_IDX, wo_screenshot_dir());
     WoPlay::SetPaths(wo_platform(), wo_save_dir(), wo_state_dir(), wo_platform_save_dir(),
                      wo_bios_dir(), wo_save_imported() != 0);
   }

@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <string>
+
 #include <map>
 #include <memory>
 #include <mutex>
@@ -67,6 +69,9 @@ public:
 
 private:
   void DrawDebugText();
+  void DrawWoPlayOverlay();
+  std::string m_overlay_path;
+  std::unique_ptr<AbstractTexture> m_overlay;
   void DrawChallengesAndLeaderboards();
   void UpdateImguiTexture(ImTextureData* tex);
 

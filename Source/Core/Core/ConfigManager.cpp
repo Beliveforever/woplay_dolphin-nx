@@ -24,6 +24,7 @@
 #include "Common/Logging/Log.h"
 #include "Common/MsgHandler.h"
 #include "Common/StringUtil.h"
+#include "Common/WoPlayPaths.h"
 
 #include "Core/AchievementManager.h"
 #include "Core/Boot/Boot.h"
@@ -568,6 +569,24 @@ Common::IniFile SConfig::LoadDefaultGameIni(std::string_view id, std::optional<u
   Common::IniFile game_ini;
   for (const std::string& filename : ConfigLoaders::GetGameIniFilenames(id, revision))
     game_ini.Load(File::GetSysDirectory() + GAMESETTINGS_DIR DIR_SEP + filename, true);
+  // Treat downloaded definitions as read-only. Keep the user's selections in GameSettings.
+  if (!WoPlay::cheat_directory.empty() && !id.empty() && id.find_first_of("/\\:") == id.npos)
+  {
+    Common::IniFile cheats;
+    if (cheats.Load(fmt::format("{}/{}.ini", WoPlay::cheat_directory, id)))
+    {
+      for (const auto* section : {"ActionReplay", "Gecko"})
+      {
+        std::vector<std::string> extra;
+        if (!cheats.GetLines(section, &extra, false))
+          continue;
+        std::vector<std::string> entries;
+        game_ini.GetLines(section, &entries, false);
+        entries.insert(entries.end(), extra.begin(), extra.end());
+        game_ini.SetLines(section, std::move(entries));
+      }
+    }
+  }
   return game_ini;
 }
 
