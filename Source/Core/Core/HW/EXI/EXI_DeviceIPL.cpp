@@ -12,6 +12,7 @@
 #include "Common/CommonTypes.h"
 #include "Common/Config/Config.h"
 #include "Common/FileUtil.h"
+#include "Common/WoPlayPaths.h"
 #include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
 #include "Common/StringUtil.h"
@@ -176,6 +177,13 @@ bool CEXIIPL::LoadFileToIPL(const std::string& filename, u32 offset)
 
 std::string CEXIIPL::FindIPLDump(const std::string& path_prefix)
 {
+  if (!WoPlay::gc_bios.empty())
+  {
+    for (const auto* region : {USA_DIR, EUR_DIR, JAP_DIR})
+      if (auto shared = WoPlay::SharedIPL(region); !shared.empty())
+        return shared;
+  }
+
   std::string ipl_dump_path;
 
   if (File::Exists(path_prefix + DIR_SEP + USA_DIR + DIR_SEP + GC_IPL))

@@ -10,6 +10,7 @@
 #include "UICommon/UICommon.h"
 
 #include "Common/FileUtil.h"
+#include "Common/WoPlayPaths.h"
 #include "Common/StringUtil.h"
 #include "Common/IniFile.h"
 #include "Common/Logging/LogManager.h"
@@ -219,7 +220,7 @@ bool Open(std::vector<std::string>& args)
   if (!dll)
     return false;
   using OpenFunction = const WoDesktop* (*)();
-  auto open = reinterpret_cast<OpenFunction>(GetProcAddress(dll, "wo_dolphin_open_v1"));
+  auto open = reinterpret_cast<OpenFunction>(GetProcAddress(dll, "wo_dolphin_open_v2"));
   if (!open || !(api = open()))
     return false;
   args.insert(args.end(), {"-p", "win32", "-u", api->user(), "-e", api->rom()});
@@ -230,11 +231,8 @@ void Paths()
 {
   if (!api)
     return;
-  File::SetUserPath(D_STATESAVES_IDX, std::string(api->states()) + "/");
-  File::SetUserPath(D_GCUSER_IDX, std::string(api->save()) + "/GC/");
-  File::SetUserPath(D_WIIROOT_IDX, std::string(api->save()) + "/Wii/");
-  File::CreateFullPath(File::GetUserPath(D_GCUSER_IDX));
-  File::CreateFullPath(File::GetUserPath(D_WIIROOT_IDX));
+  SetPaths(api->platform(), api->save(), api->states(), api->platform_save(), api->bios(),
+           api->imported() != 0);
 }
 
 void Configure()

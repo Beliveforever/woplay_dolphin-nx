@@ -34,6 +34,7 @@
 
 #include "Common/Config/Config.h"
 #include "Common/FileUtil.h"
+#include "Common/WoPlayPaths.h"
 #include "Common/HorizonClocks.h"
 #include "Common/HorizonFastmem.h"
 #include "Common/IniFile.h"
@@ -1903,9 +1904,8 @@ int main(int argc, char** argv)
 #ifndef __SWITCH2__
   if (wo_nx_active())
   {
-    File::SetUserPath(D_STATESAVES_IDX, std::string(wo_state_dir()) + "/");
-    File::SetUserPath(D_GCUSER_IDX, std::string(wo_save_dir()) + "/GC/");
-    File::SetUserPath(D_WIIROOT_IDX, std::string(wo_save_dir()) + "/Wii/");
+    WoPlay::SetPaths(wo_platform(), wo_save_dir(), wo_state_dir(), wo_platform_save_dir(),
+                     wo_bios_dir(), wo_save_imported() != 0);
   }
 #endif
   UICommon::Init();

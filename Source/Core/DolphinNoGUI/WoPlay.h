@@ -22,6 +22,10 @@ struct WoDesktop
   bool (*logging)(int);
   int (*menu)(void*, unsigned, WoDolphinCheat*, unsigned);
   unsigned (*shortcuts)();
+  const char* (*platform)();
+  const char* (*platform_save)();
+  const char* (*bios)();
+  int (*imported)();
 };
 
 #ifdef WOPLAY_WINDOWS
