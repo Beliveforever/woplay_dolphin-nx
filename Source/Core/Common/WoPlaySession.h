@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
-#include <chrono>
 #include <string_view>
 #include <picojson.h>
 #include "Common/WoPlayDisplay.h"
@@ -12,17 +11,8 @@
 
 namespace WoPlay
 {
-inline int cycle_interval = 0;
-inline bool save_on_exit = false;
-inline auto cycle_start = std::chrono::steady_clock::now();
-
 inline void UpdateMenuOptions(Option option)
 {
-  const int minutes = std::atoi(option("CycleMinutes", "0"));
-  if (cycle_interval != minutes)
-    cycle_start = std::chrono::steady_clock::now();
-  cycle_interval = minutes;
-  save_on_exit = std::string_view(option("save_on_exit", "false")) == "true";
   auto view = std::make_shared<Display>();
   if (std::string_view(option("overlayEnabled", "false")) == "true")
   {
@@ -55,15 +45,6 @@ inline void UpdateMenuOptions(Option option)
   display.store(std::move(view));
 }
 
-inline void SaveOnExit(Core::System& system)
-{
-  if (!save_on_exit)
-    return;
-  State::Save(system, 11);
-  // The state writer owns the slot lock until the file is closed.
-  State::GetUnixTimeOfSlot(11);
-}
-
 inline void Save(Core::System& system, int slot)
 {
   State::Save(system, slot);
@@ -71,18 +52,5 @@ inline void Save(Core::System& system, int slot)
     g_frame_dumper->SaveScreenshot(File::GetUserPath(D_STATESAVES_IDX) +
         SConfig::GetInstance().GetGameID() + (slot < 10 ? ".s0" : ".s") +
         std::to_string(slot) + ".png");
-}
-
-inline int Cycle(Core::System& system)
-{
-  using Clock = std::chrono::steady_clock;
-  static int slot = 12;
-  if (cycle_interval <= 0 || Clock::now() - cycle_start < std::chrono::minutes(cycle_interval))
-    return 0;
-  cycle_start = Clock::now();
-  const int current = slot;
-  slot = slot == 14 ? 12 : slot + 1;
-  Save(system, current);
-  return current;
 }
 }  // namespace WoPlay

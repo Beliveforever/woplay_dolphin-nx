@@ -1405,7 +1405,7 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
 #ifndef __SWITCH2__
   const auto refresh_slots = [] {
     unsigned mask = 0;
-    for (int i = 1; i <= 14; ++i)
+    for (int i = 1; i <= 10; ++i)
       if (State::GetUnixTimeOfSlot(i))
         mask |= 1u << (i - 1);
     wo_nx_slots(10, mask);
@@ -1558,9 +1558,12 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
     if (wo_nx_active() && !wo_nx_paused())
     {
       if (wo_nx_take_settings_changed())
+      {
         WoPlay::UpdateMenuOptions(wo_option);
-      if (const int slot = WoPlay::Cycle(system))
-        DolphinSwitch::RuntimeOverlay::TrackStateSave(slot, 0);
+        const bool enabled = std::string_view(wo_option("MAIN_ENABLE_CHEATS", "0")) == "1";
+        if (enabled != Config::Get(Config::MAIN_ENABLE_CHEATS))
+          DolphinSwitch::RuntimeOverlay::ToggleCheatsForSession();
+      }
     }
 #endif
     bool stop_to_launcher = false;
@@ -1570,10 +1573,6 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
       switch (action.type)
       {
       case DolphinSwitch::RuntimeOverlay::ActionType::StopToLauncher:
-#ifndef __SWITCH2__
-        if (wo_nx_active())
-          WoPlay::SaveOnExit(system);
-#endif
         stop_to_launcher = true;
         s_session_running.store(false, std::memory_order_release);
         break;

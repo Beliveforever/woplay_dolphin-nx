@@ -283,7 +283,7 @@ void UpdateWoPlayCheats()
 {
   if (!wo_nx_active())
     return;
-  std::vector<WoMenuItem> items{{"启用金手指", s_cheats_enabled, 0}};
+  std::vector<WoMenuItem> items;
   for (const auto& code : s_ar_codes)
     items.push_back({code.name.c_str(), code.enabled, static_cast<int>(items.size())});
   for (const auto& code : s_gecko_codes)
@@ -1951,7 +1951,7 @@ std::vector<Action> TakeActions()
         result.push_back({ActionType::ChangeDisc, i, path});
       break;
     case WoCheat:
-      result.push_back({i ? ActionType::ToggleCheat : ActionType::ToggleCheats, i - 1});
+      result.push_back({ActionType::ToggleCheat, i});
       break;
     default: break;
     }

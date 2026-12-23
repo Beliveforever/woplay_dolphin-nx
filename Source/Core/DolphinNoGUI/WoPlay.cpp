@@ -194,17 +194,17 @@ int Pause(HWND window)
   auto ar = ActionReplay::LoadCodes(defaults, local);
   auto gecko = Gecko::LoadCodes(defaults, local);
   const bool enabled = Config::Get(Config::MAIN_ENABLE_CHEATS);
-  std::vector<WoDolphinCheat> codes{{"启用金手指", enabled}};
+  std::vector<WoDolphinCheat> codes;
   for (const auto& code : ar)
     codes.push_back({code.name.c_str(), code.enabled});
   for (const auto& code : gecko)
     codes.push_back({code.name.c_str(), code.enabled});
   unsigned occupied = 0;
-  for (int i = 1; i <= 14; ++i)
+  for (int i = 1; i <= 10; ++i)
     if (State::GetUnixTimeOfSlot(i))
       occupied |= 1u << (i - 1);
   const int cmd = api->menu(window, id.c_str(), occupied, codes.data(), static_cast<unsigned>(codes.size()));
-  size_t index = 1;
+  size_t index = 0;
   bool changed = false;
   const auto apply = [&](auto& list) {
     for (auto& code : list)
@@ -223,10 +223,11 @@ int Pause(HWND window)
     if (!local.Save(path))
       api->log(4, "cheats", "Could not save game codes");
   }
-  if (enabled != codes.front().enabled || (changed && enabled))
+  const bool requested = std::string_view(api->option("MAIN_ENABLE_CHEATS", "0")) == "1";
+  if (enabled != requested || (changed && enabled))
   {
     Config::SetCurrent(Config::MAIN_ENABLE_CHEATS, true);
-    if (codes.front().enabled)
+    if (requested)
     {
       ActionReplay::ApplyCodes(ar, id, revision);
       Gecko::SetActiveCodes(gecko, id, revision);
@@ -309,7 +310,6 @@ bool Update(void* hwnd, bool menu)
   auto& sys = Core::System::GetInstance();
   if (Core::GetState(sys) != Core::State::Running)
     return false;
-  Cycle(sys);
   if (presented.exchange(false))
   {
     api->loaded();
@@ -326,10 +326,7 @@ bool Update(void* hwnd, bool menu)
   api->frame(0);
   const int cmd = Pause(static_cast<HWND>(hwnd));
   if (cmd == 2)
-  {
-    SaveOnExit(sys);
     return true;
-  }
   if (cmd >= 100)
   {
     if (const auto* disc = api->disc(cmd - 100))
@@ -337,9 +334,9 @@ bool Update(void* hwnd, bool menu)
   }
   if (cmd == 3)
     sys.GetProcessorInterface().ResetButton_Tap();
-  if (cmd > 20 && cmd <= 34)
+  if (cmd > 20 && cmd <= 30)
     Save(sys, cmd - 20);
-  if (cmd > 40 && cmd <= 54)
+  if (cmd > 40 && cmd <= 50)
     State::Load(sys, cmd - 40);
   Core::SetState(sys, Core::State::Running);
   return false;
