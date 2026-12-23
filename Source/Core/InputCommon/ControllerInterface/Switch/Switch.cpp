@@ -428,7 +428,7 @@ public:
     u64 buttons = padGetButtons(&m_pad);
 #ifndef __SWITCH2__
     if (wo_nx_active())
-      return wo_nx_paused() ? 0 : m_npad_id == HidNpadIdType_No1 ? wo_nx_buttons(buttons) : buttons;
+      return wo_nx_paused() ? 0 : wo_nx_player_buttons(m_npad_id - HidNpadIdType_No1, buttons);
 #endif
     if (!m_filter_runtime_overlay_chord)
       return buttons;
@@ -457,11 +457,12 @@ public:
 #ifndef __SWITCH2__
     if (wo_nx_paused())
       return {};
-    if (wo_nx_active() && m_npad_id == HidNpadIdType_No1)
+    if (wo_nx_active())
     {
       const auto left = padGetStickPos(&m_pad, 0);
       const auto right = padGetStickPos(&m_pad, 1);
-      wo_nx_stick(stick, padGetButtons(&m_pad), left.x, left.y, right.x, right.y, &value.x, &value.y);
+      wo_nx_player_stick(m_npad_id - HidNpadIdType_No1, stick, padGetButtons(&m_pad),
+                         left.x, left.y, right.x, right.y, &value.x, &value.y);
     }
 #endif
     return value;
@@ -1146,6 +1147,18 @@ public:
 
     hidInitializeTouchScreen();
     padConfigureInput(PLAYER_COUNT, SUPPORTED_CONTROLLER_STYLES);
+#ifndef __SWITCH2__
+    if (wo_nx_active())
+    {
+      for (std::size_t i = 0; i < PLAYER_COUNT; ++i)
+      {
+        const auto key = "JoyCon" + std::to_string(i + 1);
+        const char* layout = wo_option(key.c_str(), "auto");
+        if (*layout >= '0' && *layout <= '3')
+          Config::SetCurrent(GetJoyConLayoutInfo(i), *layout - '0');
+      }
+    }
+#endif
     m_joycon_assignments.Initialize();
     m_controllers[0].Initialize(HidNpadIdType_No1, true);
     m_controllers[1].Initialize(HidNpadIdType_No2, false);
@@ -1209,7 +1222,7 @@ std::unique_ptr<ciface::InputBackend> CreateInputBackend(
 
 JoyConLayout GetJoyConLayout(std::size_t player)
 {
-  const int value = Config::GetBase(GetJoyConLayoutInfo(player));
+  const int value = Config::Get(GetJoyConLayoutInfo(player));
   if (value < static_cast<int>(JoyConLayout::Auto) ||
       value > static_cast<int>(JoyConLayout::Right))
   {

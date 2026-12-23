@@ -11,6 +11,7 @@
 
 #include "Common/FileUtil.h"
 #include "Common/WoPlayPaths.h"
+#include "Common/WoPlaySettings.h"
 #include "Common/StringUtil.h"
 #include "Common/IniFile.h"
 #include "Common/Logging/LogManager.h"
@@ -72,12 +73,13 @@ constexpr Button buttons[] = {
     {"RStickRight", "Right X+", "L", "C-Stick/Right", "IR/Right"},
 };
 
-std::string Input(std::string token)
+std::string Input(std::string token, int player)
 {
   for (const auto& b : buttons)
   {
     if (token == b.name)
-      return fmt::format("(`XInput/0/Gamepad:{}` | `{}`)", b.xinput, b.keyboard);
+      return player == 0 ? fmt::format("(`XInput/0/Gamepad:{}` | `{}`)", b.xinput, b.keyboard) :
+                           fmt::format("`XInput/{}/Gamepad:{}`", player, b.xinput);
   }
   if (!token.starts_with("Key:"))
     return {};
@@ -98,7 +100,7 @@ std::string Input(std::string token)
   return "`" + token + "`";
 }
 
-std::string Expression(const std::string& binding)
+std::string Expression(const std::string& binding, int player)
 {
   std::istringstream alternatives(binding);
   std::string expression;
@@ -108,7 +110,7 @@ std::string Expression(const std::string& binding)
     std::string combination;
     for (std::string token; std::getline(parts, token, '+');)
     {
-      const auto source = Input(token);
+      const auto source = Input(token, player);
       if (source.empty())
       {
         combination.clear();
@@ -138,20 +140,42 @@ void Settings()
     Common::IniFile ini;
     const std::string file = dir + (wii ? "WiimoteNew.ini" : "GCPadNew.ini");
     ini.Load(file);
-    auto* pad = ini.GetOrCreateSection(wii ? "Wiimote1" : "GCPad1");
-    pad->Set("Device", "DInput/0/Keyboard Mouse");
-    if (wii)
+    for (int i = 0; i < 4; ++i)
     {
-      pad->Set("Source", 1);
-      pad->Set("Extension", "Nunchuk");
-    }
-    for (auto& b : buttons)
-    {
-      const auto control = wii ? b.wii : b.gc;
-      if (!*control)
+      const auto mode = PortMode(api->option, wii, i);
+      if (i && mode == "auto")
         continue;
-      const std::string binding = api->option(("Pad1/" + std::string(b.name)).c_str(), b.name);
-      pad->Set(control, Expression(binding));
+      const auto port = std::to_string(i + 1);
+      auto* pad = ini.GetOrCreateSection((wii ? "Wiimote" : "GCPad") + port);
+      pad->Set("Device", std::string("DInput/0/Keyboard Mouse"));
+      if (wii)
+      {
+        pad->Set("Source", mode == "gc" || mode == "off" ? 0 : 1);
+        pad->Set("Extension", std::string(mode == "classic" ? "Classic" :
+                 mode == "auto" || mode == "nunchuk" ? "Nunchuk" : "None"));
+        pad->Set("Options/Sideways Wiimote", mode == "side");
+      }
+      for (auto& b : buttons)
+      {
+        const auto control = wii ? b.wii : b.gc;
+        const auto key = (i ? "p" + port + "_" : "") + "Pad1/" + b.name;
+        const auto expr = Expression(api->option(key.c_str(), b.name), i);
+        if (*control)
+          pad->Set(control, expr);
+        if (wii && mode == "classic")
+        {
+          std::string name = b.name;
+          if (name.starts_with("LStick") || name.starts_with("RStick"))
+            name = name.substr(0, 1) + "-Stick/" + name.substr(6);
+          else if (name == "Up" || name == "Down" || name == "Left" || name == "Right")
+            name = "D-Pad/" + name;
+          else if (name == "L" || name == "R")
+            name = "Triggers/" + name;
+          else
+            name = "Buttons/" + (name == "Plus" ? "+" : name == "Minus" ? "-" : name);
+          pad->Set("Classic/" + name, expr);
+        }
+      }
     }
     if (!ini.Save(file))
       api->log(4, "input", "Could not write the controller configuration");
@@ -239,8 +263,7 @@ void Configure()
 {
   if (!api)
     return;
-  Config::SetCurrent(Config::MAIN_GFX_BACKEND, std::string("Vulkan"));
-  Config::SetCurrent(Config::MAIN_ENABLE_CHEATS, true);
+  ConfigureSession(api->option, std::string_view(api->platform()) == "wii");
   UICommon::CreateDirectories();
   Settings();
   hook = GetVideoEvents().after_present_event.Register([](const PresentInfo&) { presented = true; });

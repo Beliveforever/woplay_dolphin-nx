@@ -6,7 +6,7 @@
       "name": "画面",
       "sections": [
         {
-          "title": "Vulkan · 下次启动生效",
+          "title": "Vulkan · 重新启动游戏后生效",
           "options": [
             {
               "key": "Resolution",
@@ -25,6 +25,18 @@
                 {
                   "value": "3",
                   "label": "3×"
+                },
+                {
+                  "value": "4",
+                  "label": "4×"
+                },
+                {
+                  "value": "5",
+                  "label": "5×"
+                },
+                {
+                  "value": "6",
+                  "label": "6×"
                 }
               ]
             },
@@ -45,6 +57,1512 @@
               ]
             },
             {
+              "key": "GFX_ASPECT_RATIO",
+              "label": "画面比例",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "自动"
+                },
+                {
+                  "value": "1",
+                  "label": "16:9"
+                },
+                {
+                  "value": "2",
+                  "label": "4:3"
+                },
+                {
+                  "value": "3",
+                  "label": "拉伸至全屏"
+                },
+                {
+                  "value": "6",
+                  "label": "方形像素"
+                }
+              ]
+            },
+            {
+              "key": "GFX_VSYNC",
+              "label": "垂直同步",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_WIDESCREEN_HACK",
+              "label": "强制宽屏补丁",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_CROP_TO_ASPECT_RATIO",
+              "label": "裁切黑边",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_ENHANCE_OUTPUT_RESAMPLING",
+              "label": "输出缩放",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "默认"
+                },
+                {
+                  "value": "1",
+                  "label": "双线性"
+                },
+                {
+                  "value": "2",
+                  "label": "B 样条"
+                },
+                {
+                  "value": "3",
+                  "label": "Mitchell-Netravali"
+                },
+                {
+                  "value": "4",
+                  "label": "Catmull-Rom"
+                },
+                {
+                  "value": "5",
+                  "label": "锐利双线性"
+                },
+                {
+                  "value": "6",
+                  "label": "区域采样"
+                }
+              ]
+            },
+            {
+              "key": "GFX_ENHANCE_POST_SHADER",
+              "label": "Dolphin 后处理",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "",
+                  "label": "关闭"
+                },
+                {
+                  "value": "16bit",
+                  "label": "16bit"
+                },
+                {
+                  "value": "32bit",
+                  "label": "32bit"
+                },
+                {
+                  "value": "acidmetal",
+                  "label": "acidmetal"
+                },
+                {
+                  "value": "acidtrip",
+                  "label": "acidtrip"
+                },
+                {
+                  "value": "acidtrip2",
+                  "label": "acidtrip2"
+                },
+                {
+                  "value": "asciiart",
+                  "label": "asciiart"
+                },
+                {
+                  "value": "auto_toon",
+                  "label": "auto_toon"
+                },
+                {
+                  "value": "auto_toon2",
+                  "label": "auto_toon2"
+                },
+                {
+                  "value": "AutoHDR",
+                  "label": "AutoHDR"
+                },
+                {
+                  "value": "bad_bloom",
+                  "label": "bad_bloom"
+                },
+                {
+                  "value": "brighten",
+                  "label": "brighten"
+                },
+                {
+                  "value": "chrismas",
+                  "label": "chrismas"
+                },
+                {
+                  "value": "cool1",
+                  "label": "cool1"
+                },
+                {
+                  "value": "crt_lottes_fast",
+                  "label": "crt_lottes_fast"
+                },
+                {
+                  "value": "crt_pi",
+                  "label": "crt_pi"
+                },
+                {
+                  "value": "darkerbrighter",
+                  "label": "darkerbrighter"
+                },
+                {
+                  "value": "default_pre_post_process",
+                  "label": "default_pre_post_process"
+                },
+                {
+                  "value": "emboss",
+                  "label": "emboss"
+                },
+                {
+                  "value": "fire",
+                  "label": "fire"
+                },
+                {
+                  "value": "fire2",
+                  "label": "fire2"
+                },
+                {
+                  "value": "firewater",
+                  "label": "firewater"
+                },
+                {
+                  "value": "FXAA",
+                  "label": "FXAA"
+                },
+                {
+                  "value": "grayscale",
+                  "label": "grayscale"
+                },
+                {
+                  "value": "grayscale2",
+                  "label": "grayscale2"
+                },
+                {
+                  "value": "integer_scaling",
+                  "label": "integer_scaling"
+                },
+                {
+                  "value": "invert",
+                  "label": "invert"
+                },
+                {
+                  "value": "invert_blue",
+                  "label": "invert_blue"
+                },
+                {
+                  "value": "invertedoutline",
+                  "label": "invertedoutline"
+                },
+                {
+                  "value": "lens_distortion",
+                  "label": "lens_distortion"
+                },
+                {
+                  "value": "mad_world",
+                  "label": "mad_world"
+                },
+                {
+                  "value": "nightvision",
+                  "label": "nightvision"
+                },
+                {
+                  "value": "nightvision2",
+                  "label": "nightvision2"
+                },
+                {
+                  "value": "nightvision2scanlines",
+                  "label": "nightvision2scanlines"
+                },
+                {
+                  "value": "PerceptualHDR",
+                  "label": "PerceptualHDR"
+                },
+                {
+                  "value": "posterize",
+                  "label": "posterize"
+                },
+                {
+                  "value": "posterize2",
+                  "label": "posterize2"
+                },
+                {
+                  "value": "primarycolors",
+                  "label": "primarycolors"
+                },
+                {
+                  "value": "sepia",
+                  "label": "sepia"
+                },
+                {
+                  "value": "sketchy",
+                  "label": "sketchy"
+                },
+                {
+                  "value": "spookey1",
+                  "label": "spookey1"
+                },
+                {
+                  "value": "spookey2",
+                  "label": "spookey2"
+                },
+                {
+                  "value": "sunset",
+                  "label": "sunset"
+                },
+                {
+                  "value": "swap_RGB_BGR",
+                  "label": "swap_RGB_BGR"
+                },
+                {
+                  "value": "swap_RGB_BRG",
+                  "label": "swap_RGB_BRG"
+                },
+                {
+                  "value": "swap_RGB_GBR",
+                  "label": "swap_RGB_GBR"
+                },
+                {
+                  "value": "swap_RGB_GRB",
+                  "label": "swap_RGB_GRB"
+                },
+                {
+                  "value": "swap_RGB_RBG",
+                  "label": "swap_RGB_RBG"
+                },
+                {
+                  "value": "toxic",
+                  "label": "toxic"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "画质增强",
+          "options": [
+            {
+              "key": "GFX_MSAA",
+              "label": "抗锯齿采样",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "1",
+                  "label": "关闭"
+                },
+                {
+                  "value": "2",
+                  "label": "2×"
+                },
+                {
+                  "value": "4",
+                  "label": "4×"
+                },
+                {
+                  "value": "8",
+                  "label": "8×"
+                }
+              ]
+            },
+            {
+              "key": "GFX_SSAA",
+              "label": "超采样抗锯齿",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_ENHANCE_MAX_ANISOTROPY",
+              "label": "各向异性过滤",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "-1",
+                  "label": "游戏默认"
+                },
+                {
+                  "value": "0",
+                  "label": "1×"
+                },
+                {
+                  "value": "1",
+                  "label": "2×"
+                },
+                {
+                  "value": "2",
+                  "label": "4×"
+                },
+                {
+                  "value": "3",
+                  "label": "8×"
+                },
+                {
+                  "value": "4",
+                  "label": "16×"
+                }
+              ]
+            },
+            {
+              "key": "GFX_ENHANCE_FORCE_TEXTURE_FILTERING",
+              "label": "纹理过滤",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "游戏默认"
+                },
+                {
+                  "value": "1",
+                  "label": "最近邻"
+                },
+                {
+                  "value": "2",
+                  "label": "线性"
+                }
+              ]
+            },
+            {
+              "key": "GFX_ENABLE_PIXEL_LIGHTING",
+              "label": "逐像素光照",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_DISABLE_FOG",
+              "label": "关闭雾效",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_ENHANCE_FORCE_TRUE_COLOR",
+              "label": "强制真彩色",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_ENHANCE_DISABLE_COPY_FILTER",
+              "label": "禁用复制滤镜",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_ENHANCE_ARBITRARY_MIPMAP_DETECTION",
+              "label": "自动检测多级纹理",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_HACK_VERTEX_ROUNDING",
+              "label": "顶点取整",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "高清纹理和模组",
+          "options": [
+            {
+              "key": "GFX_HIRES_TEXTURES",
+              "label": "加载高清纹理",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ],
+              "description": "将纹理包放入 WoPlay/system/dolphin/Load/Textures/游戏 ID 目录。"
+            },
+            {
+              "key": "GFX_CACHE_HIRES_TEXTURES",
+              "label": "预加载高清纹理",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ],
+              "description": "会增加内存占用和启动时间。"
+            },
+            {
+              "key": "GFX_MODS_ENABLE",
+              "label": "启用图形模组",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "pausePage": "display"
+    },
+    {
+      "name": "图形性能",
+      "sections": [
+        {
+          "title": "着色器和纹理",
+          "options": [
+            {
+              "key": "GFX_SHADER_COMPILATION_MODE",
+              "label": "着色器编译",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "同步编译"
+                },
+                {
+                  "value": "1",
+                  "label": "独占超级着色器"
+                },
+                {
+                  "value": "2",
+                  "label": "混合超级着色器"
+                },
+                {
+                  "value": "3",
+                  "label": "异步编译并跳过绘制"
+                }
+              ]
+            },
+            {
+              "key": "GFX_SAFE_TEXTURE_CACHE_COLOR_SAMPLES",
+              "label": "纹理缓存精度",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "安全"
+                },
+                {
+                  "value": "512",
+                  "label": "快速"
+                },
+                {
+                  "value": "128",
+                  "label": "均衡"
+                }
+              ]
+            },
+            {
+              "key": "GFX_WAIT_FOR_SHADERS_BEFORE_STARTING",
+              "label": "启动前编译着色器",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_SHADER_CACHE",
+              "label": "着色器缓存",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_SAVE_TEXTURE_CACHE_TO_STATE",
+              "label": "即时存档包含纹理缓存",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_ENABLE_GPU_TEXTURE_DECODING",
+              "label": "GPU 纹理解码",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_HACK_FAST_TEXTURE_SAMPLING",
+              "label": "快速纹理采样",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_FAST_DEPTH_CALC",
+              "label": "快速深度计算",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_HACK_BBOX_ENABLE",
+              "label": "包围盒计算",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_HACK_VI_SKIP",
+              "label": "跳过垂直消隐间隔",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "EFB 和 XFB · 画面异常时可恢复默认",
+          "options": [
+            {
+              "key": "GFX_HACK_EFB_ACCESS_ENABLE",
+              "label": "允许 CPU 访问 EFB",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_HACK_EFB_DEFER_INVALIDATION",
+              "label": "延迟 EFB 缓存失效",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_HACK_EFB_EMULATE_FORMAT_CHANGES",
+              "label": "模拟 EFB 格式变化",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_HACK_COPY_EFB_SCALED",
+              "label": "按分辨率缩放 EFB 副本",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_HACK_SKIP_EFB_COPY_TO_RAM",
+              "label": "仅复制 EFB 到显存",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_HACK_DEFER_EFB_COPIES",
+              "label": "延迟 EFB 复制",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_HACK_SKIP_XFB_COPY_TO_RAM",
+              "label": "仅复制 XFB 到显存",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_HACK_IMMEDIATE_XFB",
+              "label": "立即输出 XFB",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_HACK_SKIP_DUPLICATE_XFBS",
+              "label": "跳过重复的 XFB",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "pausePage": "display",
+      "displayTab": "图形性能"
+    },
+    {
+      "name": "色彩与立体",
+      "sections": [
+        {
+          "title": "色彩校正",
+          "options": [
+            {
+              "key": "GFX_CC_CORRECT_COLOR_SPACE",
+              "label": "校正色彩空间",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_CC_GAME_COLOR_SPACE",
+              "label": "游戏色彩空间",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "NTSC 美版"
+                },
+                {
+                  "value": "1",
+                  "label": "NTSC 日版"
+                },
+                {
+                  "value": "2",
+                  "label": "PAL 欧版"
+                }
+              ]
+            },
+            {
+              "key": "GFX_CC_CORRECT_GAMMA",
+              "label": "校正伽马",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_CC_GAME_GAMMA",
+              "label": "游戏伽马",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "2.2",
+                  "label": "2.2"
+                },
+                {
+                  "value": "2.25",
+                  "label": "2.25"
+                },
+                {
+                  "value": "2.3",
+                  "label": "2.3"
+                },
+                {
+                  "value": "2.35",
+                  "label": "2.35"
+                },
+                {
+                  "value": "2.4",
+                  "label": "2.4"
+                },
+                {
+                  "value": "2.45",
+                  "label": "2.45"
+                },
+                {
+                  "value": "2.5",
+                  "label": "2.5"
+                },
+                {
+                  "value": "2.55",
+                  "label": "2.55"
+                },
+                {
+                  "value": "2.6",
+                  "label": "2.6"
+                },
+                {
+                  "value": "2.65",
+                  "label": "2.65"
+                },
+                {
+                  "value": "2.7",
+                  "label": "2.7"
+                },
+                {
+                  "value": "2.75",
+                  "label": "2.75"
+                },
+                {
+                  "value": "2.8",
+                  "label": "2.8"
+                }
+              ]
+            },
+            {
+              "key": "GFX_CC_SDR_DISPLAY_GAMMA_SRGB",
+              "label": "使用 sRGB 显示伽马",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_CC_SDR_DISPLAY_CUSTOM_GAMMA",
+              "label": "自定义显示伽马",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "2.2",
+                  "label": "2.2"
+                },
+                {
+                  "value": "2.25",
+                  "label": "2.25"
+                },
+                {
+                  "value": "2.3",
+                  "label": "2.3"
+                },
+                {
+                  "value": "2.35",
+                  "label": "2.35"
+                },
+                {
+                  "value": "2.4",
+                  "label": "2.4"
+                }
+              ]
+            },
+            {
+              "key": "GFX_ENHANCE_HDR_OUTPUT",
+              "label": "HDR 输出",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ],
+              "description": "需要设备和显示器支持。"
+            },
+            {
+              "key": "GFX_CC_HDR_PAPER_WHITE_NITS",
+              "label": "HDR 纸白亮度（尼特）",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "80",
+                  "label": "80"
+                },
+                {
+                  "value": "100",
+                  "label": "100"
+                },
+                {
+                  "value": "120",
+                  "label": "120"
+                },
+                {
+                  "value": "160",
+                  "label": "160"
+                },
+                {
+                  "value": "203",
+                  "label": "203"
+                },
+                {
+                  "value": "250",
+                  "label": "250"
+                },
+                {
+                  "value": "300",
+                  "label": "300"
+                },
+                {
+                  "value": "400",
+                  "label": "400"
+                },
+                {
+                  "value": "500",
+                  "label": "500"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "立体显示",
+          "options": [
+            {
+              "key": "GFX_STEREO_MODE",
+              "label": "立体模式",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "左右分屏"
+                },
+                {
+                  "value": "2",
+                  "label": "上下分屏"
+                },
+                {
+                  "value": "3",
+                  "label": "红蓝眼镜"
+                },
+                {
+                  "value": "5",
+                  "label": "被动式"
+                }
+              ]
+            },
+            {
+              "key": "GFX_STEREO_DEPTH",
+              "label": "立体深度",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "0"
+                },
+                {
+                  "value": "10",
+                  "label": "10"
+                },
+                {
+                  "value": "20",
+                  "label": "20"
+                },
+                {
+                  "value": "30",
+                  "label": "30"
+                },
+                {
+                  "value": "40",
+                  "label": "40"
+                },
+                {
+                  "value": "50",
+                  "label": "50"
+                },
+                {
+                  "value": "60",
+                  "label": "60"
+                },
+                {
+                  "value": "70",
+                  "label": "70"
+                },
+                {
+                  "value": "80",
+                  "label": "80"
+                },
+                {
+                  "value": "90",
+                  "label": "90"
+                },
+                {
+                  "value": "100",
+                  "label": "100"
+                }
+              ]
+            },
+            {
+              "key": "GFX_STEREO_CONVERGENCE",
+              "label": "会聚距离",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "0"
+                },
+                {
+                  "value": "10",
+                  "label": "10"
+                },
+                {
+                  "value": "20",
+                  "label": "20"
+                },
+                {
+                  "value": "30",
+                  "label": "30"
+                },
+                {
+                  "value": "40",
+                  "label": "40"
+                },
+                {
+                  "value": "50",
+                  "label": "50"
+                },
+                {
+                  "value": "75",
+                  "label": "75"
+                },
+                {
+                  "value": "100",
+                  "label": "100"
+                },
+                {
+                  "value": "150",
+                  "label": "150"
+                },
+                {
+                  "value": "200",
+                  "label": "200"
+                }
+              ]
+            },
+            {
+              "key": "GFX_STEREO_SWAP_EYES",
+              "label": "交换左右眼",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_STEREO_PER_EYE_RESOLUTION_FULL",
+              "label": "每眼全分辨率",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "pausePage": "display",
+      "displayTab": "色彩与立体"
+    },
+    {
+      "name": "补帧与锐化",
+      "sections": [
+        {
+          "title": "LSFG · 需要共享补帧组件",
+          "options": [
+            {
               "key": "LSFG",
               "label": "LSFG 补帧",
               "type": "enum",
@@ -58,8 +1576,2176 @@
                   "value": "1",
                   "label": "开启"
                 }
+              ]
+            },
+            {
+              "key": "GFX_LSFG_MODE",
+              "label": "补帧模式",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "adaptive",
+                  "label": "自适应"
+                },
+                {
+                  "value": "fixed",
+                  "label": "固定倍率"
+                }
+              ]
+            },
+            {
+              "key": "GFX_LSFG_MULTIPLIER",
+              "label": "固定倍率",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "2",
+                  "label": "2"
+                },
+                {
+                  "value": "3",
+                  "label": "3"
+                },
+                {
+                  "value": "4",
+                  "label": "4"
+                }
+              ]
+            },
+            {
+              "key": "GFX_LSFG_TARGET_FPS",
+              "label": "目标帧率",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "自动"
+                },
+                {
+                  "value": "60",
+                  "label": "60 FPS"
+                }
+              ]
+            },
+            {
+              "key": "GFX_LSFG_FLOW_SCALE",
+              "label": "光流分辨率",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0.25",
+                  "label": "四分之一"
+                },
+                {
+                  "value": "0.5",
+                  "label": "二分之一"
+                },
+                {
+                  "value": "1",
+                  "label": "全分辨率"
+                }
+              ]
+            },
+            {
+              "key": "GFX_LSFG_PERFORMANCE_MODE",
+              "label": "性能模式",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "MAKO",
+          "options": [
+            {
+              "key": "GFX_MAKO_SCALER",
+              "label": "MAKO 缩放",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "GFX_MAKO_SHARPNESS",
+              "label": "锐化强度",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "0%"
+                },
+                {
+                  "value": "5",
+                  "label": "5%"
+                },
+                {
+                  "value": "10",
+                  "label": "10%"
+                },
+                {
+                  "value": "15",
+                  "label": "15%"
+                },
+                {
+                  "value": "20",
+                  "label": "20%"
+                },
+                {
+                  "value": "25",
+                  "label": "25%"
+                },
+                {
+                  "value": "30",
+                  "label": "30%"
+                },
+                {
+                  "value": "35",
+                  "label": "35%"
+                },
+                {
+                  "value": "40",
+                  "label": "40%"
+                },
+                {
+                  "value": "45",
+                  "label": "45%"
+                },
+                {
+                  "value": "50",
+                  "label": "50%"
+                },
+                {
+                  "value": "55",
+                  "label": "55%"
+                },
+                {
+                  "value": "60",
+                  "label": "60%"
+                },
+                {
+                  "value": "65",
+                  "label": "65%"
+                },
+                {
+                  "value": "70",
+                  "label": "70%"
+                },
+                {
+                  "value": "75",
+                  "label": "75%"
+                },
+                {
+                  "value": "80",
+                  "label": "80%"
+                },
+                {
+                  "value": "85",
+                  "label": "85%"
+                },
+                {
+                  "value": "90",
+                  "label": "90%"
+                },
+                {
+                  "value": "95",
+                  "label": "95%"
+                },
+                {
+                  "value": "100",
+                  "label": "100%"
+                }
+              ]
+            },
+            {
+              "key": "GFX_MAKO_SMAA",
+              "label": "SMAA 抗锯齿",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "hostPlatforms": [
+        "switch"
+      ],
+      "pausePage": "display",
+      "displayTab": "补帧与锐化"
+    },
+    {
+      "name": "Switch",
+      "sections": [
+        {
+          "title": "触摸指针",
+          "options": [
+            {
+              "key": "MAIN_SWITCH_TOUCHSCREEN_POINTER",
+              "label": "触屏控制 Wii 指针",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_SWITCH_TOUCHSCREEN_CLICK",
+              "label": "触摸时按下 A 键",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "Joy-Con 握持方式",
+          "options": [
+            {
+              "key": "JoyCon1",
+              "label": "1P 手柄",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "自动"
+                },
+                {
+                  "value": "1",
+                  "label": "双手柄"
+                },
+                {
+                  "value": "2",
+                  "label": "左手柄"
+                },
+                {
+                  "value": "3",
+                  "label": "右手柄"
+                }
+              ]
+            },
+            {
+              "key": "JoyCon2",
+              "label": "2P 手柄",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "自动"
+                },
+                {
+                  "value": "1",
+                  "label": "双手柄"
+                },
+                {
+                  "value": "2",
+                  "label": "左手柄"
+                },
+                {
+                  "value": "3",
+                  "label": "右手柄"
+                }
+              ]
+            },
+            {
+              "key": "JoyCon3",
+              "label": "3P 手柄",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "自动"
+                },
+                {
+                  "value": "1",
+                  "label": "双手柄"
+                },
+                {
+                  "value": "2",
+                  "label": "左手柄"
+                },
+                {
+                  "value": "3",
+                  "label": "右手柄"
+                }
+              ]
+            },
+            {
+              "key": "JoyCon4",
+              "label": "4P 手柄",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "自动"
+                },
+                {
+                  "value": "1",
+                  "label": "双手柄"
+                },
+                {
+                  "value": "2",
+                  "label": "左手柄"
+                },
+                {
+                  "value": "3",
+                  "label": "右手柄"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "Skylanders",
+          "options": [
+            {
+              "key": "MAIN_EMULATE_SKYLANDER_PORTAL",
+              "label": "启用传送门",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_SKYLANDERS_PATH",
+              "label": "玩偶文件目录",
+              "type": "string",
+              "default": "",
+              "description": "留空时沿用 Dolphin 设置。"
+            }
+          ]
+        },
+        {
+          "title": "GBA 联动",
+          "options": [
+            {
+              "key": "MAIN_SWITCH_GBA_SCREENS",
+              "label": "GBA 窗口",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "隐藏"
+                },
+                {
+                  "value": "1",
+                  "label": "小"
+                },
+                {
+                  "value": "2",
+                  "label": "大"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_SWITCH_GBA_SCREEN_CORNER",
+              "label": "GBA 窗口位置",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "左上"
+                },
+                {
+                  "value": "1",
+                  "label": "右上"
+                },
+                {
+                  "value": "2",
+                  "label": "左下"
+                },
+                {
+                  "value": "3",
+                  "label": "右下"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_GBA_BIOS_PATH",
+              "label": "GBA BIOS 路径",
+              "type": "string",
+              "default": "",
+              "description": "留空时沿用 Dolphin 设置。"
+            },
+            {
+              "key": "GBA_ROM_1",
+              "label": "1P 卡带路径",
+              "type": "string",
+              "default": "",
+              "description": "留空时沿用 Dolphin 设置。"
+            },
+            {
+              "key": "GBA_ROM_2",
+              "label": "2P 卡带路径",
+              "type": "string",
+              "default": "",
+              "description": "留空时沿用 Dolphin 设置。"
+            },
+            {
+              "key": "GBA_ROM_3",
+              "label": "3P 卡带路径",
+              "type": "string",
+              "default": "",
+              "description": "留空时沿用 Dolphin 设置。"
+            },
+            {
+              "key": "GBA_ROM_4",
+              "label": "4P 卡带路径",
+              "type": "string",
+              "default": "",
+              "description": "留空时沿用 Dolphin 设置。"
+            },
+            {
+              "key": "MAIN_GBA_SAVES_IN_ROM_PATH",
+              "label": "存档放在卡带旁",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "hostPlatforms": [
+        "switch"
+      ]
+    },
+    {
+      "name": "模拟",
+      "sections": [
+        {
+          "title": "运行 · 重新启动游戏后生效",
+          "options": [
+            {
+              "key": "MAIN_CPU_CORE",
+              "label": "CPU 引擎",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "jit",
+                  "label": "JIT"
+                },
+                {
+                  "value": "5",
+                  "label": "缓存解释器"
+                },
+                {
+                  "value": "0",
+                  "label": "解释器"
+                }
               ],
-              "description": "需要共享补帧组件。"
+              "description": "跟随 Dolphin 时默认使用本机 JIT。"
+            },
+            {
+              "key": "MAIN_EMULATION_SPEED",
+              "label": "模拟速度",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0.25",
+                  "label": "25%"
+                },
+                {
+                  "value": "0.5",
+                  "label": "50%"
+                },
+                {
+                  "value": "0.75",
+                  "label": "75%"
+                },
+                {
+                  "value": "1.0",
+                  "label": "100%"
+                },
+                {
+                  "value": "1.25",
+                  "label": "125%"
+                },
+                {
+                  "value": "1.5",
+                  "label": "150%"
+                },
+                {
+                  "value": "2.0",
+                  "label": "200%"
+                },
+                {
+                  "value": "3.0",
+                  "label": "300%"
+                },
+                {
+                  "value": "0",
+                  "label": "不限速"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_ENABLE_CHEATS",
+              "label": "启用金手指",
+              "type": "enum",
+              "default": "1",
+              "choices": [
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_CPU_THREAD",
+              "label": "双核模式",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_FAST_DISC_SPEED",
+              "label": "加快光盘读取",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_MMU",
+              "label": "模拟内存管理单元",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_ACCURATE_CPU_CACHE",
+              "label": "精确模拟 CPU 缓存",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_CORRECT_TIME_DRIFT",
+              "label": "校正时钟漂移",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_PRECISION_FRAME_TIMING",
+              "label": "精确帧计时",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_RUSH_FRAME_PRESENTATION",
+              "label": "尽早显示画面",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_SMOOTH_EARLY_PRESENTATION",
+              "label": "平滑提前显示的帧",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "时钟 · 修改后可能影响游戏速度",
+          "options": [
+            {
+              "key": "MAIN_OVERCLOCK_ENABLE",
+              "label": "自定义 CPU 时钟",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_OVERCLOCK",
+              "label": "CPU 时钟比例",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0.25",
+                  "label": "25%"
+                },
+                {
+                  "value": "0.5",
+                  "label": "50%"
+                },
+                {
+                  "value": "0.75",
+                  "label": "75%"
+                },
+                {
+                  "value": "1.0",
+                  "label": "100%"
+                },
+                {
+                  "value": "1.25",
+                  "label": "125%"
+                },
+                {
+                  "value": "1.5",
+                  "label": "150%"
+                },
+                {
+                  "value": "1.75",
+                  "label": "175%"
+                },
+                {
+                  "value": "2.0",
+                  "label": "200%"
+                },
+                {
+                  "value": "2.5",
+                  "label": "250%"
+                },
+                {
+                  "value": "3.0",
+                  "label": "300%"
+                },
+                {
+                  "value": "4.0",
+                  "label": "400%"
+                },
+                {
+                  "value": "5",
+                  "label": "500%"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_VI_OVERCLOCK_ENABLE",
+              "label": "自定义 视频接口 时钟",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_VI_OVERCLOCK",
+              "label": "视频接口 时钟比例",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0.25",
+                  "label": "25%"
+                },
+                {
+                  "value": "0.5",
+                  "label": "50%"
+                },
+                {
+                  "value": "0.75",
+                  "label": "75%"
+                },
+                {
+                  "value": "1.0",
+                  "label": "100%"
+                },
+                {
+                  "value": "1.25",
+                  "label": "125%"
+                },
+                {
+                  "value": "1.5",
+                  "label": "150%"
+                },
+                {
+                  "value": "1.75",
+                  "label": "175%"
+                },
+                {
+                  "value": "2.0",
+                  "label": "200%"
+                },
+                {
+                  "value": "2.5",
+                  "label": "250%"
+                },
+                {
+                  "value": "3.0",
+                  "label": "300%"
+                },
+                {
+                  "value": "4.0",
+                  "label": "400%"
+                },
+                {
+                  "value": "5",
+                  "label": "500%"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "音频",
+      "sections": [
+        {
+          "title": "声音",
+          "options": [
+            {
+              "key": "MAIN_AUDIO_VOLUME",
+              "label": "音量",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "0%"
+                },
+                {
+                  "value": "10",
+                  "label": "10%"
+                },
+                {
+                  "value": "20",
+                  "label": "20%"
+                },
+                {
+                  "value": "30",
+                  "label": "30%"
+                },
+                {
+                  "value": "40",
+                  "label": "40%"
+                },
+                {
+                  "value": "50",
+                  "label": "50%"
+                },
+                {
+                  "value": "60",
+                  "label": "60%"
+                },
+                {
+                  "value": "70",
+                  "label": "70%"
+                },
+                {
+                  "value": "80",
+                  "label": "80%"
+                },
+                {
+                  "value": "90",
+                  "label": "90%"
+                },
+                {
+                  "value": "100",
+                  "label": "100%"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_DSP_HLE",
+              "label": "DSP 模式",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "1",
+                  "label": "高层模拟"
+                },
+                {
+                  "value": "0",
+                  "label": "低层模拟"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_AUDIO_LATENCY",
+              "label": "延迟（毫秒）",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "0"
+                },
+                {
+                  "value": "10",
+                  "label": "10"
+                },
+                {
+                  "value": "20",
+                  "label": "20"
+                },
+                {
+                  "value": "30",
+                  "label": "30"
+                },
+                {
+                  "value": "40",
+                  "label": "40"
+                },
+                {
+                  "value": "60",
+                  "label": "60"
+                },
+                {
+                  "value": "80",
+                  "label": "80"
+                },
+                {
+                  "value": "100",
+                  "label": "100"
+                },
+                {
+                  "value": "150",
+                  "label": "150"
+                },
+                {
+                  "value": "200",
+                  "label": "200"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_AUDIO_BUFFER_SIZE",
+              "label": "缓冲（毫秒）",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "16",
+                  "label": "16"
+                },
+                {
+                  "value": "24",
+                  "label": "24"
+                },
+                {
+                  "value": "32",
+                  "label": "32"
+                },
+                {
+                  "value": "48",
+                  "label": "48"
+                },
+                {
+                  "value": "64",
+                  "label": "64"
+                },
+                {
+                  "value": "80",
+                  "label": "80"
+                },
+                {
+                  "value": "96",
+                  "label": "96"
+                },
+                {
+                  "value": "112",
+                  "label": "112"
+                },
+                {
+                  "value": "128",
+                  "label": "128"
+                },
+                {
+                  "value": "160",
+                  "label": "160"
+                },
+                {
+                  "value": "192",
+                  "label": "192"
+                },
+                {
+                  "value": "224",
+                  "label": "224"
+                },
+                {
+                  "value": "256",
+                  "label": "256"
+                },
+                {
+                  "value": "384",
+                  "label": "384"
+                },
+                {
+                  "value": "512",
+                  "label": "512"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_AUDIO_FILL_GAPS",
+              "label": "填补音频间隙",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_AUDIO_PRESERVE_PITCH",
+              "label": "变速时保持音调",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_AUDIO_MUTE_ON_DISABLED_SPEED_LIMIT",
+              "label": "不限速时静音",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "GameCube",
+      "sections": [
+        {
+          "title": "控制器 · 重新启动游戏后生效",
+          "options": [
+            {
+              "key": "GCPort1",
+              "label": "1P 控制器",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "off",
+                  "label": "关闭"
+                },
+                {
+                  "value": "gc",
+                  "label": "GameCube 手柄"
+                }
+              ]
+            },
+            {
+              "key": "GCPort2",
+              "label": "2P 控制器",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "off",
+                  "label": "关闭"
+                },
+                {
+                  "value": "gc",
+                  "label": "GameCube 手柄"
+                }
+              ]
+            },
+            {
+              "key": "GCPort3",
+              "label": "3P 控制器",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "off",
+                  "label": "关闭"
+                },
+                {
+                  "value": "gc",
+                  "label": "GameCube 手柄"
+                }
+              ]
+            },
+            {
+              "key": "GCPort4",
+              "label": "4P 控制器",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "off",
+                  "label": "关闭"
+                },
+                {
+                  "value": "gc",
+                  "label": "GameCube 手柄"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "系统与记忆卡",
+          "options": [
+            {
+              "key": "MAIN_GC_LANGUAGE",
+              "label": "系统语言",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "英语"
+                },
+                {
+                  "value": "1",
+                  "label": "德语"
+                },
+                {
+                  "value": "2",
+                  "label": "法语"
+                },
+                {
+                  "value": "3",
+                  "label": "西班牙语"
+                },
+                {
+                  "value": "4",
+                  "label": "意大利语"
+                },
+                {
+                  "value": "5",
+                  "label": "荷兰语"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_SKIP_IPL",
+              "label": "跳过开机动画",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ],
+              "description": "关闭后需在 bios/gamecube 对应区域目录中提供 IPL.bin。"
+            },
+            {
+              "key": "MAIN_SLOT_A",
+              "label": "插槽 A",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "255",
+                  "label": "无设备"
+                },
+                {
+                  "value": "8",
+                  "label": "GCI 文件夹"
+                },
+                {
+                  "value": "1",
+                  "label": "RAW 记忆卡"
+                },
+                {
+                  "value": "4",
+                  "label": "麦克风"
+                }
+              ],
+              "description": "切换类型会读取另一种存档。切回原类型可继续使用原存档。"
+            },
+            {
+              "key": "MAIN_SLOT_B",
+              "label": "插槽 B",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "255",
+                  "label": "无设备"
+                },
+                {
+                  "value": "8",
+                  "label": "GCI 文件夹"
+                },
+                {
+                  "value": "1",
+                  "label": "RAW 记忆卡"
+                },
+                {
+                  "value": "4",
+                  "label": "麦克风"
+                }
+              ],
+              "description": "切换类型会读取另一种存档。切回原类型可继续使用原存档。"
+            }
+          ]
+        },
+        {
+          "title": "网络适配器",
+          "options": [
+            {
+              "key": "MAIN_SERIAL_PORT_1",
+              "label": "SP1 网络设备",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "255",
+                  "label": "关闭"
+                },
+                {
+                  "value": "12",
+                  "label": "宽带适配器 HLE"
+                },
+                {
+                  "value": "10",
+                  "label": "XLink Kai"
+                },
+                {
+                  "value": "11",
+                  "label": "宽带适配器 TCP"
+                },
+                {
+                  "value": "13",
+                  "label": "调制解调器 TCP"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_BBA_BUILTIN_DNS",
+              "label": "HLE DNS",
+              "type": "string",
+              "default": "",
+              "description": "留空时沿用 Dolphin 设置。"
+            },
+            {
+              "key": "MAIN_BBA_BUILTIN_IP",
+              "label": "HLE 本机 IP",
+              "type": "string",
+              "default": "",
+              "description": "留空时沿用 Dolphin 设置。"
+            },
+            {
+              "key": "MAIN_BBA_XLINK_IP",
+              "label": "XLink Kai 服务器",
+              "type": "string",
+              "default": "",
+              "description": "留空时沿用 Dolphin 设置。"
+            },
+            {
+              "key": "MAIN_BBA_XLINK_CHAT_OSD",
+              "label": "XLink 聊天提示",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_BBA_TAPSERVER_DESTINATION",
+              "label": "宽带适配器服务地址",
+              "type": "string",
+              "default": "",
+              "description": "留空时沿用 Dolphin 设置。"
+            },
+            {
+              "key": "MAIN_MODEM_TAPSERVER_DESTINATION",
+              "label": "调制解调器服务地址",
+              "type": "string",
+              "default": "",
+              "description": "留空时沿用 Dolphin 设置。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Wii",
+      "sections": [
+        {
+          "title": "控制器 · 重新启动游戏后生效",
+          "options": [
+            {
+              "key": "WiiPort1",
+              "label": "1P 控制器",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "off",
+                  "label": "关闭"
+                },
+                {
+                  "value": "gc",
+                  "label": "GameCube 手柄"
+                },
+                {
+                  "value": "remote",
+                  "label": "竖握遥控器"
+                },
+                {
+                  "value": "side",
+                  "label": "横握遥控器"
+                },
+                {
+                  "value": "nunchuk",
+                  "label": "遥控器 + 双节棍"
+                },
+                {
+                  "value": "classic",
+                  "label": "经典手柄"
+                }
+              ]
+            },
+            {
+              "key": "WiiPort2",
+              "label": "2P 控制器",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "off",
+                  "label": "关闭"
+                },
+                {
+                  "value": "gc",
+                  "label": "GameCube 手柄"
+                },
+                {
+                  "value": "remote",
+                  "label": "竖握遥控器"
+                },
+                {
+                  "value": "side",
+                  "label": "横握遥控器"
+                },
+                {
+                  "value": "nunchuk",
+                  "label": "遥控器 + 双节棍"
+                },
+                {
+                  "value": "classic",
+                  "label": "经典手柄"
+                }
+              ]
+            },
+            {
+              "key": "WiiPort3",
+              "label": "3P 控制器",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "off",
+                  "label": "关闭"
+                },
+                {
+                  "value": "gc",
+                  "label": "GameCube 手柄"
+                },
+                {
+                  "value": "remote",
+                  "label": "竖握遥控器"
+                },
+                {
+                  "value": "side",
+                  "label": "横握遥控器"
+                },
+                {
+                  "value": "nunchuk",
+                  "label": "遥控器 + 双节棍"
+                },
+                {
+                  "value": "classic",
+                  "label": "经典手柄"
+                }
+              ]
+            },
+            {
+              "key": "WiiPort4",
+              "label": "4P 控制器",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "off",
+                  "label": "关闭"
+                },
+                {
+                  "value": "gc",
+                  "label": "GameCube 手柄"
+                },
+                {
+                  "value": "remote",
+                  "label": "竖握遥控器"
+                },
+                {
+                  "value": "side",
+                  "label": "横握遥控器"
+                },
+                {
+                  "value": "nunchuk",
+                  "label": "遥控器 + 双节棍"
+                },
+                {
+                  "value": "classic",
+                  "label": "经典手柄"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "主机",
+          "options": [
+            {
+              "key": "SYSCONF_LANGUAGE",
+              "label": "系统语言",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "日语"
+                },
+                {
+                  "value": "1",
+                  "label": "英语"
+                },
+                {
+                  "value": "2",
+                  "label": "德语"
+                },
+                {
+                  "value": "3",
+                  "label": "法语"
+                },
+                {
+                  "value": "4",
+                  "label": "西班牙语"
+                },
+                {
+                  "value": "5",
+                  "label": "意大利语"
+                },
+                {
+                  "value": "6",
+                  "label": "荷兰语"
+                },
+                {
+                  "value": "7",
+                  "label": "简体中文"
+                },
+                {
+                  "value": "8",
+                  "label": "繁体中文"
+                },
+                {
+                  "value": "9",
+                  "label": "韩语"
+                }
+              ]
+            },
+            {
+              "key": "SYSCONF_SOUND_MODE",
+              "label": "声道",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "单声道"
+                },
+                {
+                  "value": "1",
+                  "label": "立体声"
+                },
+                {
+                  "value": "2",
+                  "label": "环绕声"
+                }
+              ]
+            },
+            {
+              "key": "SYSCONF_WIDESCREEN",
+              "label": "宽屏显示",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "SYSCONF_PROGRESSIVE_SCAN",
+              "label": "逐行扫描",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "SYSCONF_PAL60",
+              "label": "PAL 60 Hz",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "SYSCONF_SCREENSAVER",
+              "label": "屏幕保护",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_WII_WIILINK_ENABLE",
+              "label": "WiiLink 服务",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "遥控器",
+          "options": [
+            {
+              "key": "SYSCONF_SENSOR_BAR_POSITION",
+              "label": "感应条位置",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "屏幕下方"
+                },
+                {
+                  "value": "1",
+                  "label": "屏幕上方"
+                }
+              ]
+            },
+            {
+              "key": "SYSCONF_SENSOR_BAR_SENSITIVITY",
+              "label": "红外灵敏度",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "1",
+                  "label": "1"
+                },
+                {
+                  "value": "2",
+                  "label": "2"
+                },
+                {
+                  "value": "3",
+                  "label": "3"
+                },
+                {
+                  "value": "4",
+                  "label": "4"
+                },
+                {
+                  "value": "5",
+                  "label": "5"
+                }
+              ]
+            },
+            {
+              "key": "SYSCONF_WIIMOTE_MOTOR",
+              "label": "震动",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_WIIMOTE_ENABLE_SPEAKER",
+              "label": "遥控器扬声器",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "SYSCONF_SPEAKER_VOLUME",
+              "label": "扬声器音量",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "0"
+                },
+                {
+                  "value": "16",
+                  "label": "16"
+                },
+                {
+                  "value": "32",
+                  "label": "32"
+                },
+                {
+                  "value": "48",
+                  "label": "48"
+                },
+                {
+                  "value": "64",
+                  "label": "64"
+                },
+                {
+                  "value": "80",
+                  "label": "80"
+                },
+                {
+                  "value": "88",
+                  "label": "88"
+                },
+                {
+                  "value": "96",
+                  "label": "96"
+                },
+                {
+                  "value": "112",
+                  "label": "112"
+                },
+                {
+                  "value": "127",
+                  "label": "127"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "虚拟 SD 卡",
+          "options": [
+            {
+              "key": "MAIN_WII_SD_CARD",
+              "label": "插入 SD 卡",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_ALLOW_SD_WRITES",
+              "label": "允许写入",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_WII_SD_CARD_ENABLE_FOLDER_SYNC",
+              "label": "同步 WiiSDSync 文件夹",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "关闭"
+                },
+                {
+                  "value": "1",
+                  "label": "开启"
+                }
+              ]
+            },
+            {
+              "key": "MAIN_WII_SD_CARD_FILESIZE",
+              "label": "新建 SD 卡容量",
+              "type": "enum",
+              "default": "auto",
+              "choices": [
+                {
+                  "value": "auto",
+                  "label": "跟随 Dolphin"
+                },
+                {
+                  "value": "0",
+                  "label": "自动"
+                },
+                {
+                  "value": "67108864",
+                  "label": "64 MiB"
+                },
+                {
+                  "value": "134217728",
+                  "label": "128 MiB"
+                },
+                {
+                  "value": "268435456",
+                  "label": "256 MiB"
+                },
+                {
+                  "value": "536870912",
+                  "label": "512 MiB"
+                },
+                {
+                  "value": "1073741824",
+                  "label": "1 GiB"
+                },
+                {
+                  "value": "2147483648",
+                  "label": "2 GiB"
+                },
+                {
+                  "value": "4294967296",
+                  "label": "4 GiB"
+                },
+                {
+                  "value": "8589934592",
+                  "label": "8 GiB"
+                },
+                {
+                  "value": "17179869184",
+                  "label": "16 GiB"
+                },
+                {
+                  "value": "34359738368",
+                  "label": "32 GiB"
+                }
+              ]
             }
           ]
         }
@@ -239,6 +3925,453 @@
             },
             {
               "key": "Pad1/RStickRight",
+              "label": "右摇杆右",
+              "type": "binding",
+              "default": "RStickRight"
+            }
+          ]
+        },
+        {
+          "title": "2P",
+          "options": [
+            {
+              "key": "p2_Pad1/A",
+              "label": "A",
+              "type": "binding",
+              "default": "A"
+            },
+            {
+              "key": "p2_Pad1/B",
+              "label": "B / 2",
+              "type": "binding",
+              "default": "B"
+            },
+            {
+              "key": "p2_Pad1/X",
+              "label": "X / 1",
+              "type": "binding",
+              "default": "X"
+            },
+            {
+              "key": "p2_Pad1/Y",
+              "label": "Y",
+              "type": "binding",
+              "default": "Y"
+            },
+            {
+              "key": "p2_Pad1/StickL",
+              "label": "L3 / HOME",
+              "type": "binding",
+              "default": "StickL"
+            },
+            {
+              "key": "p2_Pad1/StickR",
+              "label": "R3 / 摇晃",
+              "type": "binding",
+              "default": "StickR"
+            },
+            {
+              "key": "p2_Pad1/L",
+              "label": "L / C",
+              "type": "binding",
+              "default": "L"
+            },
+            {
+              "key": "p2_Pad1/R",
+              "label": "R",
+              "type": "binding",
+              "default": "R"
+            },
+            {
+              "key": "p2_Pad1/ZL",
+              "label": "Nunchuk Z",
+              "type": "binding",
+              "default": "ZL"
+            },
+            {
+              "key": "p2_Pad1/ZR",
+              "label": "Z / B",
+              "type": "binding",
+              "default": "ZR"
+            },
+            {
+              "key": "p2_Pad1/Plus",
+              "label": "START / +",
+              "type": "binding",
+              "default": "Plus"
+            },
+            {
+              "key": "p2_Pad1/Minus",
+              "label": "SELECT / −",
+              "type": "binding",
+              "default": "Minus"
+            },
+            {
+              "key": "p2_Pad1/Left",
+              "label": "十字键左",
+              "type": "binding",
+              "default": "Left"
+            },
+            {
+              "key": "p2_Pad1/Up",
+              "label": "十字键上",
+              "type": "binding",
+              "default": "Up"
+            },
+            {
+              "key": "p2_Pad1/Right",
+              "label": "十字键右",
+              "type": "binding",
+              "default": "Right"
+            },
+            {
+              "key": "p2_Pad1/Down",
+              "label": "十字键下",
+              "type": "binding",
+              "default": "Down"
+            },
+            {
+              "key": "p2_Pad1/LStickUp",
+              "label": "左摇杆上",
+              "type": "binding",
+              "default": "LStickUp"
+            },
+            {
+              "key": "p2_Pad1/LStickDown",
+              "label": "左摇杆下",
+              "type": "binding",
+              "default": "LStickDown"
+            },
+            {
+              "key": "p2_Pad1/LStickLeft",
+              "label": "左摇杆左",
+              "type": "binding",
+              "default": "LStickLeft"
+            },
+            {
+              "key": "p2_Pad1/LStickRight",
+              "label": "左摇杆右",
+              "type": "binding",
+              "default": "LStickRight"
+            },
+            {
+              "key": "p2_Pad1/RStickUp",
+              "label": "右摇杆上",
+              "type": "binding",
+              "default": "RStickUp"
+            },
+            {
+              "key": "p2_Pad1/RStickDown",
+              "label": "右摇杆下",
+              "type": "binding",
+              "default": "RStickDown"
+            },
+            {
+              "key": "p2_Pad1/RStickLeft",
+              "label": "右摇杆左",
+              "type": "binding",
+              "default": "RStickLeft"
+            },
+            {
+              "key": "p2_Pad1/RStickRight",
+              "label": "右摇杆右",
+              "type": "binding",
+              "default": "RStickRight"
+            }
+          ]
+        },
+        {
+          "title": "3P",
+          "options": [
+            {
+              "key": "p3_Pad1/A",
+              "label": "A",
+              "type": "binding",
+              "default": "A"
+            },
+            {
+              "key": "p3_Pad1/B",
+              "label": "B / 2",
+              "type": "binding",
+              "default": "B"
+            },
+            {
+              "key": "p3_Pad1/X",
+              "label": "X / 1",
+              "type": "binding",
+              "default": "X"
+            },
+            {
+              "key": "p3_Pad1/Y",
+              "label": "Y",
+              "type": "binding",
+              "default": "Y"
+            },
+            {
+              "key": "p3_Pad1/StickL",
+              "label": "L3 / HOME",
+              "type": "binding",
+              "default": "StickL"
+            },
+            {
+              "key": "p3_Pad1/StickR",
+              "label": "R3 / 摇晃",
+              "type": "binding",
+              "default": "StickR"
+            },
+            {
+              "key": "p3_Pad1/L",
+              "label": "L / C",
+              "type": "binding",
+              "default": "L"
+            },
+            {
+              "key": "p3_Pad1/R",
+              "label": "R",
+              "type": "binding",
+              "default": "R"
+            },
+            {
+              "key": "p3_Pad1/ZL",
+              "label": "Nunchuk Z",
+              "type": "binding",
+              "default": "ZL"
+            },
+            {
+              "key": "p3_Pad1/ZR",
+              "label": "Z / B",
+              "type": "binding",
+              "default": "ZR"
+            },
+            {
+              "key": "p3_Pad1/Plus",
+              "label": "START / +",
+              "type": "binding",
+              "default": "Plus"
+            },
+            {
+              "key": "p3_Pad1/Minus",
+              "label": "SELECT / −",
+              "type": "binding",
+              "default": "Minus"
+            },
+            {
+              "key": "p3_Pad1/Left",
+              "label": "十字键左",
+              "type": "binding",
+              "default": "Left"
+            },
+            {
+              "key": "p3_Pad1/Up",
+              "label": "十字键上",
+              "type": "binding",
+              "default": "Up"
+            },
+            {
+              "key": "p3_Pad1/Right",
+              "label": "十字键右",
+              "type": "binding",
+              "default": "Right"
+            },
+            {
+              "key": "p3_Pad1/Down",
+              "label": "十字键下",
+              "type": "binding",
+              "default": "Down"
+            },
+            {
+              "key": "p3_Pad1/LStickUp",
+              "label": "左摇杆上",
+              "type": "binding",
+              "default": "LStickUp"
+            },
+            {
+              "key": "p3_Pad1/LStickDown",
+              "label": "左摇杆下",
+              "type": "binding",
+              "default": "LStickDown"
+            },
+            {
+              "key": "p3_Pad1/LStickLeft",
+              "label": "左摇杆左",
+              "type": "binding",
+              "default": "LStickLeft"
+            },
+            {
+              "key": "p3_Pad1/LStickRight",
+              "label": "左摇杆右",
+              "type": "binding",
+              "default": "LStickRight"
+            },
+            {
+              "key": "p3_Pad1/RStickUp",
+              "label": "右摇杆上",
+              "type": "binding",
+              "default": "RStickUp"
+            },
+            {
+              "key": "p3_Pad1/RStickDown",
+              "label": "右摇杆下",
+              "type": "binding",
+              "default": "RStickDown"
+            },
+            {
+              "key": "p3_Pad1/RStickLeft",
+              "label": "右摇杆左",
+              "type": "binding",
+              "default": "RStickLeft"
+            },
+            {
+              "key": "p3_Pad1/RStickRight",
+              "label": "右摇杆右",
+              "type": "binding",
+              "default": "RStickRight"
+            }
+          ]
+        },
+        {
+          "title": "4P",
+          "options": [
+            {
+              "key": "p4_Pad1/A",
+              "label": "A",
+              "type": "binding",
+              "default": "A"
+            },
+            {
+              "key": "p4_Pad1/B",
+              "label": "B / 2",
+              "type": "binding",
+              "default": "B"
+            },
+            {
+              "key": "p4_Pad1/X",
+              "label": "X / 1",
+              "type": "binding",
+              "default": "X"
+            },
+            {
+              "key": "p4_Pad1/Y",
+              "label": "Y",
+              "type": "binding",
+              "default": "Y"
+            },
+            {
+              "key": "p4_Pad1/StickL",
+              "label": "L3 / HOME",
+              "type": "binding",
+              "default": "StickL"
+            },
+            {
+              "key": "p4_Pad1/StickR",
+              "label": "R3 / 摇晃",
+              "type": "binding",
+              "default": "StickR"
+            },
+            {
+              "key": "p4_Pad1/L",
+              "label": "L / C",
+              "type": "binding",
+              "default": "L"
+            },
+            {
+              "key": "p4_Pad1/R",
+              "label": "R",
+              "type": "binding",
+              "default": "R"
+            },
+            {
+              "key": "p4_Pad1/ZL",
+              "label": "Nunchuk Z",
+              "type": "binding",
+              "default": "ZL"
+            },
+            {
+              "key": "p4_Pad1/ZR",
+              "label": "Z / B",
+              "type": "binding",
+              "default": "ZR"
+            },
+            {
+              "key": "p4_Pad1/Plus",
+              "label": "START / +",
+              "type": "binding",
+              "default": "Plus"
+            },
+            {
+              "key": "p4_Pad1/Minus",
+              "label": "SELECT / −",
+              "type": "binding",
+              "default": "Minus"
+            },
+            {
+              "key": "p4_Pad1/Left",
+              "label": "十字键左",
+              "type": "binding",
+              "default": "Left"
+            },
+            {
+              "key": "p4_Pad1/Up",
+              "label": "十字键上",
+              "type": "binding",
+              "default": "Up"
+            },
+            {
+              "key": "p4_Pad1/Right",
+              "label": "十字键右",
+              "type": "binding",
+              "default": "Right"
+            },
+            {
+              "key": "p4_Pad1/Down",
+              "label": "十字键下",
+              "type": "binding",
+              "default": "Down"
+            },
+            {
+              "key": "p4_Pad1/LStickUp",
+              "label": "左摇杆上",
+              "type": "binding",
+              "default": "LStickUp"
+            },
+            {
+              "key": "p4_Pad1/LStickDown",
+              "label": "左摇杆下",
+              "type": "binding",
+              "default": "LStickDown"
+            },
+            {
+              "key": "p4_Pad1/LStickLeft",
+              "label": "左摇杆左",
+              "type": "binding",
+              "default": "LStickLeft"
+            },
+            {
+              "key": "p4_Pad1/LStickRight",
+              "label": "左摇杆右",
+              "type": "binding",
+              "default": "LStickRight"
+            },
+            {
+              "key": "p4_Pad1/RStickUp",
+              "label": "右摇杆上",
+              "type": "binding",
+              "default": "RStickUp"
+            },
+            {
+              "key": "p4_Pad1/RStickDown",
+              "label": "右摇杆下",
+              "type": "binding",
+              "default": "RStickDown"
+            },
+            {
+              "key": "p4_Pad1/RStickLeft",
+              "label": "右摇杆左",
+              "type": "binding",
+              "default": "RStickLeft"
+            },
+            {
+              "key": "p4_Pad1/RStickRight",
               "label": "右摇杆右",
               "type": "binding",
               "default": "RStickRight"

@@ -35,6 +35,7 @@
 #include "Common/Config/Config.h"
 #include "Common/FileUtil.h"
 #include "Common/WoPlayPaths.h"
+#include "Common/WoPlaySettings.h"
 #include "Common/HorizonClocks.h"
 #include "Common/HorizonFastmem.h"
 #include "Common/IniFile.h"
@@ -1284,10 +1285,7 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
 #ifndef __SWITCH2__
     if (wo_nx_active())
     {
-      Config::SetCurrent(Config::MAIN_GFX_BACKEND, std::string("Vulkan"));
-      Config::SetCurrent(Config::GFX_EFB_SCALE, std::clamp(std::atoi(wo_option("Resolution", "1")), 1, 3));
-      Config::SetCurrent(Config::GFX_SHOW_FPS, std::string_view(wo_option("ShowFPS", "0")) == "1");
-      Config::SetCurrent(Config::GFX_LSFG_ENABLED, std::string_view(wo_option("LSFG", "0")) == "1");
+      WoPlay::ConfigureSession(wo_option, system.IsWii());
     }
 #endif
     if (Config::Get(Config::MAIN_GFX_BACKEND) == "Deko3D")
@@ -1353,6 +1351,23 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
     // live extension until it is applied: apply it at session start, as the quick menu does.
     for (int player = 0; player < 4; ++player)
     {
+#ifndef __SWITCH2__
+      if (wo_nx_active())
+      {
+        const auto mode = WoPlay::PortMode(wo_option, true, player);
+        if (mode == "off" || mode == "gc")
+          continue;
+        if (mode != "auto")
+        {
+          ApplyRuntimeControllerMode(&runtime_controllers, player,
+              mode == "classic" ? RuntimeControllerMode::ClassicController :
+              mode == "nunchuk" ? RuntimeControllerMode::WiiRemoteNunchuk :
+              mode == "side" ? RuntimeControllerMode::WiiRemoteSideways :
+                               RuntimeControllerMode::WiiRemote);
+          continue;
+        }
+      }
+#endif
       if (runtime_controllers.modes[player] != RuntimeControllerMode::GameCube &&
           CanSynchronizeRuntimeControllerMode(player))
       {
