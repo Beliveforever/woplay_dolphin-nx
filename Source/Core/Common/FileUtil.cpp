@@ -322,6 +322,22 @@ bool Rename(const std::string& srcFilename, const std::string& destFilename)
 #ifdef __SWITCH__
   if (HasDevicePathPrefix(srcFilename) || HasDevicePathPrefix(destFilename))
   {
+    // Some SD hosts implement a cross-directory rename as copy + unlink with
+    // the source still open. Close the copy first when moving NAND temp files.
+    if (srcFilename.find("/NAND/tmp/") != std::string::npos &&
+        destFilename.find("/NAND/tmp/") == std::string::npos && FileInfo(srcFilename).IsFile() &&
+        !Exists(destFilename))
+    {
+      const std::string staging = GetTempFilenameForAtomicWrite(destFilename);
+      if (!CopyRegularFile(srcFilename, staging) ||
+          std::rename(staging.c_str(), destFilename.c_str()) != 0)
+      {
+        Delete(staging, IfAbsentBehavior::NoConsoleWarning);
+        return false;
+      }
+      return Delete(srcFilename);
+    }
+
     if (std::rename(srcFilename.c_str(), destFilename.c_str()) == 0)
       return true;
 
