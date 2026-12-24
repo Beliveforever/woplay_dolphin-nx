@@ -92,6 +92,8 @@ u64 GetUnixTimeOfSlot(u32 slot);
 // These don't happen instantly - they get scheduled as events.
 // ...But only if we're not in the main CPU thread.
 //    If we're in the main CPU thread then they run immediately instead.
+using SaveCallback = std::function<void(const std::string& filename)>;
+void SaveWithCallback(Core::System& system, u32 slot, SaveCallback on_saved);
 void Save(Core::System& system, u32 slot);
 void Load(Core::System& system, u32 slot);
 

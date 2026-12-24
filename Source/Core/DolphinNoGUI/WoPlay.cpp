@@ -203,7 +203,8 @@ int Pause(HWND window)
   for (int i = 1; i <= 10; ++i)
     if (State::GetUnixTimeOfSlot(i))
       occupied |= 1u << (i - 1);
-  const int cmd = api->menu(window, id.c_str(), occupied, codes.data(), static_cast<unsigned>(codes.size()));
+  const int cmd = api->menu(window, id.c_str(), occupied, current_disc, codes.data(),
+                            static_cast<unsigned>(codes.size()));
   size_t index = 0;
   bool changed = false;
   const auto apply = [&](auto& list) {
@@ -257,9 +258,10 @@ bool Open(std::vector<std::string>& args)
   if (!dll)
     return false;
   using OpenFunction = const WoDesktop* (*)();
-  auto open = reinterpret_cast<OpenFunction>(GetProcAddress(dll, "wo_dolphin_open_v3"));
+  auto open = reinterpret_cast<OpenFunction>(GetProcAddress(dll, "wo_dolphin_open_v4"));
   if (!open || !(api = open()))
     return false;
+  InitDiscs(api->rom(), api->disc);
   args.insert(args.end(), {"-p", "win32", "-u", api->user(), "-e", api->rom()});
   return true;
 }
@@ -303,6 +305,12 @@ void Configure()
   }
 }
 
+static void LoadFromMenu(Core::System& system, int slot)
+{
+  if (!LoadSlot(system, slot))
+    Core::DisplayMessage("Cannot open the disc required by this state", 4000);
+}
+
 bool Update(void* hwnd, bool menu)
 {
   if (!api)
@@ -319,7 +327,7 @@ bool Update(void* hwnd, bool menu)
   if (keys & 2)
     Save(sys, 1);
   if ((keys & 4) && State::GetUnixTimeOfSlot(1))
-    State::Load(sys, 1);
+    LoadFromMenu(sys, 1);
   if (!menu && !(keys & 1))
     return false;
   Core::SetState(sys, Core::State::Paused);
@@ -330,14 +338,17 @@ bool Update(void* hwnd, bool menu)
   if (cmd >= 100)
   {
     if (const auto* disc = api->disc(cmd - 100))
+    {
       sys.GetDVDInterface().ChangeDisc(Core::CPUThreadGuard{sys}, std::string(disc));
+      current_disc = cmd - 100;
+    }
   }
   if (cmd == 3)
     sys.GetProcessorInterface().ResetButton_Tap();
   if (cmd > 20 && cmd <= 30)
     Save(sys, cmd - 20);
   if (cmd > 40 && cmd <= 50)
-    State::Load(sys, cmd - 40);
+    LoadFromMenu(sys, cmd - 40);
   Core::SetState(sys, Core::State::Running);
   return false;
 }

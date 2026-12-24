@@ -91,6 +91,7 @@ struct CompressAndDumpStateArgs
 {
   Common::UniqueBuffer<u8> buffer;
   std::string filename;
+  SaveCallback on_saved;
   std::shared_lock<decltype(s_state_saves_in_progress)> task_lock;
 };
 
@@ -467,13 +468,15 @@ static void CompressAndDumpState(Core::System& system, const CompressAndDumpStat
   }
   else
   {
+    if (save_args.on_saved)
+      save_args.on_saved(filename);
     const std::filesystem::path temp_path(StringToPath(filename));
     Core::DisplayMessage(fmt::format("Saved State to {}", PathToString(temp_path.filename())),
                          2000);
   }
 }
 
-static void SaveAsFromCore(Core::System& system, std::string filename)
+static void SaveAsFromCore(Core::System& system, std::string filename, SaveCallback on_saved = {})
 {
   // Try with a buffer a bit larger than the previous state.
   // This will often avoid the "Measure" step.
@@ -488,6 +491,7 @@ static void SaveAsFromCore(Core::System& system, std::string filename)
     CompressAndDumpStateArgs dump_args{
         .buffer = std::move(buffer),
         .filename = std::move(filename),
+        .on_saved = std::move(on_saved),
         .task_lock = GetStateSaveTaskLock(),
     };
     Core::DisplayMessage("Saving State...", 1000);
@@ -499,12 +503,22 @@ static void SaveAsFromCore(Core::System& system, std::string filename)
   }
 }
 
+static void QueueSave(Core::System& system, std::string filename, SaveCallback on_saved)
+{
+  Core::RunOnCPUThread(system, [&system, filename = std::move(filename),
+                                on_saved = std::move(on_saved), lock = GetStateSaveTaskLock()]() mutable {
+    SaveAsFromCore(system, std::move(filename), std::move(on_saved));
+  });
+}
+
+void SaveWithCallback(Core::System& system, u32 slot, SaveCallback on_saved)
+{
+  QueueSave(system, MakeStateFilename(slot), std::move(on_saved));
+}
+
 void SaveAs(Core::System& system, std::string filename)
 {
-  Core::RunOnCPUThread(
-      system, [&system, filename = std::move(filename), lock = GetStateSaveTaskLock()]() mutable {
-        SaveAsFromCore(system, std::move(filename));
-      });
+  QueueSave(system, std::move(filename), {});
 }
 
 static bool GetVersionFromLZO(StateHeader& header, File::IOFile& f)

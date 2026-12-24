@@ -1412,6 +1412,8 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
   };
   if (wo_nx_active())
   {
+    WoPlay::InitDiscs(wo_rom(), wo_disc_path);
+    wo_nx_disc(WoPlay::current_disc);
     wo_nx_dolphin_id(SConfig::GetInstance().GetGameID().c_str());
     refresh_slots();
   }
@@ -1586,7 +1588,10 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
           const std::uint64_t previous_timestamp = State::GetUnixTimeOfSlot(action.value);
 #ifndef __SWITCH2__
           if (wo_nx_active())
-            WoPlay::Save(system, action.value);
+          {
+            if (!WoPlay::Save(system, action.value))
+              break;
+          }
           else
 #endif
             State::Save(system, action.value);
@@ -1601,6 +1606,17 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
         }
         else
         {
+#ifndef __SWITCH2__
+          if (wo_nx_active())
+          {
+            if (WoPlay::LoadSlot(system, action.value, DolphinSwitch::RuntimeOverlay::TrackStateLoad))
+              wo_nx_disc(WoPlay::current_disc);
+            else
+              DolphinSwitch::RuntimeOverlay::ShowAlert(
+                  "Load State", "Cannot open the disc required by this state.");
+            break;
+          }
+#endif
           // Register completion before the CPU thread can service the load.
           DolphinSwitch::RuntimeOverlay::TrackStateLoad(action.value);
           State::Load(system, action.value);
@@ -1628,7 +1644,10 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
           system.GetDVDInterface().ChangeDisc(Core::CPUThreadGuard{system}, action.path);
 #ifndef __SWITCH2__
           if (wo_nx_active())
+          {
+            WoPlay::current_disc = action.value;
             wo_nx_disc(action.value);
+          }
 #endif
         }
         break;

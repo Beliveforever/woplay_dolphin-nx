@@ -20,7 +20,7 @@ struct WoDesktop
   void (*finish)(const char*);
   void (*log)(int, const char*, const char*);
   bool (*logging)(int);
-  int (*menu)(void*, const char*, unsigned, WoDolphinCheat*, unsigned);
+  int (*menu)(void*, const char*, unsigned, unsigned, WoDolphinCheat*, unsigned);
   unsigned (*shortcuts)();
   const char* (*platform)();
   const char* (*platform_save)();
