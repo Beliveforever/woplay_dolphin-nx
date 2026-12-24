@@ -620,6 +620,10 @@ void StateSaveMonitorWorker()
     {
       s_status = "Failed to save state to slot " + std::to_string(request.slot);
     }
+#ifndef __SWITCH2__
+    if (wo_nx_active())
+      woplay_core_log(success ? 1 : 3, "dolphin", s_status.c_str());
+#endif
     s_status_until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
   }
 }
@@ -659,6 +663,10 @@ void OnStateLoadCompleted()
   if (!s_initialized || s_pending_load_slot <= 0)
     return;
   s_status = "State load finished for slot " + std::to_string(s_pending_load_slot);
+#ifndef __SWITCH2__
+  if (wo_nx_active())
+    woplay_core_log(1, "dolphin", s_status.c_str());
+#endif
   s_status_until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
   s_pending_load_slot = 0;
 }

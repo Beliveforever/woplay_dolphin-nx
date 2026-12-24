@@ -1805,8 +1805,16 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
   DolphinSwitch::RuntimeOverlay::EndSession();
   overlay_guard.Dismiss();
   boot_boost.reset();
+#ifndef __SWITCH2__
+  if (wo_nx_active())
+    woplay_core_log(1, "dolphin", "Stopping emulation");
+#endif
   Core::Stop(system);
   Core::Shutdown(system);
+#ifndef __SWITCH2__
+  if (wo_nx_active())
+    woplay_core_log(1, "dolphin", "Emulation stopped, syncing saves");
+#endif
 #ifdef __SWITCH2__
   // (the backend that presented to the guest's screen is gone)
   DolphinSwitch::GameShare::End();
@@ -2088,6 +2096,7 @@ int main(int argc, char** argv)
 #ifndef __SWITCH2__
     if (wo_nx_active())
     {
+      woplay_core_log(1, "dolphin", "Closing WoPlay session");
       wo_nx_close(result.launcher_message.empty() ? nullptr : result.launcher_message.c_str());
       break;
     }
