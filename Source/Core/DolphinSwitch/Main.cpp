@@ -1,5 +1,6 @@
 #if defined(__SWITCH__) && !defined(__SWITCH2__)
 #include "../../../../GBAStationEX/tools/cores/native/nx_module.h"
+#include "../../../../GBAStationEX/woplay-sdk/modules/common/include/woplay/common/log.hpp"
 #include "Common/Logging/LogManager.h"
 #endif
 // Copyright 2026 Dolphin Emulator Project
@@ -1819,7 +1820,7 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
 }
 }  // namespace
 
-int main(int argc, char** argv)
+static int RunDolphin(int argc, char** argv, [[maybe_unused]] bool& woplay_session)
 {
 #ifdef __SWITCH2__
   nx2DisplayInit();
@@ -1906,6 +1907,7 @@ int main(int argc, char** argv)
 #ifndef __SWITCH2__
   if (wo_nx_open("dolphin") < 0)
     return EXIT_FAILURE;
+  woplay_session = wo_nx_active();
   Common::ScopeGuard session_guard([] { wo_nx_close(nullptr); });
   UICommon::SetUserDirectory(wo_nx_active() ? wo_system_dir() : "sdmc:/switch/dolphin");
 #else
@@ -2072,6 +2074,7 @@ int main(int argc, char** argv)
     {
       woplay_core_log(1, "dolphin", "Closing WoPlay session");
       wo_nx_close(result.launcher_message.empty() ? nullptr : result.launcher_message.c_str());
+      woplay_core_log(1, "dolphin", "WoPlay session closed, releasing host resources");
       break;
     }
 #endif
@@ -2091,4 +2094,72 @@ int main(int argc, char** argv)
   }
 
   return EXIT_SUCCESS;
+}
+
+#ifndef __SWITCH2__
+extern "C" void NX_NORETURN __libnx_exit(int rc);
+static void LogLoaderHeap()
+{
+  if (!woplay_core_log_enabled(1))
+    return;
+
+  u64 base = 0;
+  const u64 start = reinterpret_cast<u64>(envGetHeapOverrideAddr());
+  const u64 size = envGetHeapOverrideSize();
+  if (R_FAILED(svcGetInfo(&base, InfoType_HeapRegionAddress, CUR_PROCESS_HANDLE, 0)) ||
+      !base || start < base || !size || size > UINT64_MAX - start)
+    return;
+
+  u64 device = 0, ipc = 0, uncached = 0, borrowed = 0, borrowed_heap = 0;
+  const u64 end = start + size;
+  for (u64 pos = base; pos < end;)
+  {
+    MemoryInfo info{};
+    u32 page = 0;
+    if (R_FAILED(svcQueryMemory(&info, &page, pos)) || info.addr + info.size <= pos)
+    {
+      woplay_core_log(3, "dolphin", "Incomplete loader heap scan");
+      return;
+    }
+    const u64 next = std::min(end, info.addr + info.size);
+    if (info.device_refcount || (info.attr & MemAttr_IsDeviceMapped))
+      device += next - pos;
+    if (info.ipc_refcount || (info.attr & MemAttr_IsIpcMapped))
+      ipc += next - pos;
+    if (info.attr & MemAttr_IsUncached)
+      uncached += next - pos;
+    if (info.attr & MemAttr_IsBorrowed)
+    {
+      borrowed += next - pos;
+      if (next > start)
+        borrowed_heap += next - std::max(start, pos);
+    }
+    pos = next;
+  }
+  char summary[192];
+  std::snprintf(summary, sizeof(summary),
+                "HBL heap bytes=%lu device=%lu ipc=%lu uncached=%lu borrowed=%lu heap_borrowed=%lu",
+                end - base, device, ipc, uncached, borrowed, borrowed_heap);
+  woplay_core_log(1, "dolphin", summary);
+}
+#endif
+
+int main(int argc, char** argv)
+{
+  bool woplay_session = false;
+  const int result = RunDolphin(argc, argv, woplay_session);
+#ifndef __SWITCH2__
+  if (woplay_session)
+  {
+    // HBL reuses this process. RunDolphin has joined the workers and released the
+    // renderer, controllers and audio. Leave via libnx without running global
+    // exit handlers against the already shut down host.
+    LogLoaderHeap();
+    woplay_core_log(1, "dolphin", "Host shutdown complete, returning to HBL");
+    gbastation::common::configureLogging({false}, {});
+    std::fflush(nullptr);
+    __libnx_exit(result);
+  }
+#endif
+  return result;
 }
