@@ -118,9 +118,10 @@ bool OnScreenUI::Initialize(u32 width, u32 height, float scale)
   font_config.PixelSnapH = true;
   const ImFontConfig* const config = &font_config;
   // Without a user font, the console's own UI font, which the launcher draws with too. Its memory
-  // stays mapped while the pl service is open, and the service is never closed here.
+  // stays mapped while the pl service is open: until the destructor.
   PlFontData shared_font{};
-  if (!font_exists && R_SUCCEEDED(plInitialize(PlServiceType_User)) &&
+  m_font_service_open = !font_exists && R_SUCCEEDED(plInitialize(PlServiceType_User));
+  if (m_font_service_open &&
       R_SUCCEEDED(plGetSharedFontByType(&shared_font, PlSharedFontType_Standard)) &&
       shared_font.address && shared_font.size > 0 && shared_font.size <= INT_MAX)
   {
@@ -172,6 +173,10 @@ OnScreenUI::~OnScreenUI()
   ImPlot::DestroyContext();
 #endif
   ImGui::DestroyContext();
+#ifdef __SWITCH__
+  if (m_font_service_open)
+    plExit();
+#endif
   m_imgui_textures.clear();
   if (const auto callback = s_imgui_release_callback.load(std::memory_order_acquire))
     callback();
@@ -557,7 +562,13 @@ void OnScreenUI::Finalize()
 
   // Check for font changes
   ImGuiStyle& style = ImGui::GetStyle();
+#ifdef __SWITCH__
+  // The setting is for the handheld screen's 720 lines.
+  const float size =
+      Config::Get(Config::MAIN_OSD_FONT_SIZE) * ImGui::GetIO().DisplaySize.y / 720.0f;
+#else
   const int size = Config::Get(Config::MAIN_OSD_FONT_SIZE);
+#endif
   if (size != style.FontSizeBase)
     style.FontSizeBase = static_cast<float>(size);
 

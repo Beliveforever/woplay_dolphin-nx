@@ -31,14 +31,6 @@ struct Location
   std::string path;
   std::string label;
   std::string mount_alias;
-  std::string physical_id;
-  std::string serial_number;
-  std::uint16_t vendor_id = 0;
-  std::uint16_t product_id = 0;
-  std::uint8_t lun = 0;
-  std::uint32_t partition = 0;
-  std::uint8_t filesystem_type = 0;
-  std::uint64_t capacity = 0;
 };
 
 enum class SmbConnectionState
@@ -56,13 +48,13 @@ struct UsbSnapshot
   std::vector<Location> locations;
 };
 
-using UsbStatusCallback = void (*)(void* user_data);
+using UsbStatusCallback = void (*)();
 
 bool InitializeUsb(std::string* error = nullptr);
 std::uint64_t UsbStatusGeneration();
 // Sets the callback for USB topology and SMB connection changes (another thread; it must not block).
 // Null removes it; once this returns, an old callback is no longer running.
-void SetUsbStatusCallback(UsbStatusCallback callback, void* user_data = nullptr);
+void SetUsbStatusCallback(UsbStatusCallback callback);
 // Returns the generation and volume list from one consistent callback snapshot.
 // Diff Location::id against the previous snapshot for targeted hotplug updates.
 UsbSnapshot GetUsbSnapshot();
@@ -71,10 +63,17 @@ std::vector<Location> ListUsbLocations();
 std::string ResolveUsbPath(const std::string& id);
 // Flushes/unmounts every partition on the physical disk containing id and
 // stops its logical units. The disk may be unplugged after this returns true.
+// A drive of the Switch 2 can't be ejected: it can be unplugged as soon as nothing is written to it.
+#ifdef __SWITCH2__
+inline constexpr bool CanEjectUsb = false;
+#else
+inline constexpr bool CanEjectUsb = true;
+#endif
 bool SafelyEjectUsb(const std::string& id, std::string* error = nullptr);
 
+// refused: the server answered, so another attempt would fail as well.
 bool MountSmb(const SmbShare& share, std::string* error = nullptr,
-              const std::atomic_bool* cancel = nullptr);
+              const std::atomic_bool* cancel = nullptr, bool* refused = nullptr);
 // Returns at once: the connection is closed in the background.
 bool UnmountSmb(const std::string& id);
 // False for a share whose connection dropped, until it is connected again.

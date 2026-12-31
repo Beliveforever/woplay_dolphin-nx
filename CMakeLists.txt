@@ -29,6 +29,7 @@ list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/CMake)
 include(CheckAndAddFlag)
 include(CheckCCompilerFlag)
 include(CheckSymbolExists)
+include(CMakeDependentOption)
 include(DolphinCompileDefinitions)
 include(DolphinDisableWarnings)
 include(DolphinLibraryTools)
@@ -112,6 +113,7 @@ option(ENABLE_CUBEB "Enables Cubeb sound backend" ON)
 option(ENABLE_LLVM "Enables LLVM support, for disassembly" ON)
 option(ENABLE_TESTS "Enables building the unit tests" ON)
 option(ENABLE_VULKAN "Enables vulkan video backend" ON)
+cmake_dependent_option(ENABLE_LOCALIZATION "Enables localizations" ON "ENABLE_QT AND NOT ENABLE_HEADLESS AND NOT ANDROID" OFF)
 option(USE_DISCORD_PRESENCE "Enables Discord Rich Presence, show the current game on Discord" ON)
 option(USE_MGBA "Enables GBA controllers emulation using libmgba" ON)
 option(ENABLE_AUTOUPDATE "Enables support for automatic updates" ON)
@@ -221,11 +223,9 @@ if(DOLPHIN_SWITCH)
     link_directories(BEFORE "${DOLPHIN_SWITCH_MESA_SDK_ROOT}/lib")
     link_directories("${DEVKITPRO}/portlibs/switch/lib")
     # Common/nx2_platform.c: SDL 2 activates the keyboard and the mouse, and libounce would end the program if HID
-    # refused either; touch coordinates are set to 1280x720; the exit cleanup tracks every pthread; usb:hs lookups are
-    # refused.
+    # refused either; touch coordinates are set to 1280x720; the exit cleanup tracks every pthread.
     add_link_options("-Wl,--wrap=hidInitializeKeyboard" "-Wl,--wrap=hidInitializeMouse"
-                     "-Wl,--wrap=hidInitializeTouchScreen" "-Wl,--wrap=__syscall_thread_create"
-                     "-Wl,--wrap=smGetServiceWrapper")
+                     "-Wl,--wrap=hidInitializeTouchScreen" "-Wl,--wrap=__syscall_thread_create")
   endif()
 endif()
 
@@ -476,6 +476,11 @@ if(ENABLE_LTO)
 
   if(supported)
     set(CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE)
+    if(DOLPHIN_SWITCH)
+      # GCC's -flto=auto can miss cores: it finds one on an ARM PC
+      cmake_host_system_information(RESULT _lto_jobs QUERY NUMBER_OF_LOGICAL_CORES)
+      add_link_options("-flto=${_lto_jobs}")
+    endif()
   else()
     message(STATUS "IPO / LTO not supported: <${error}>")
   endif()
@@ -722,6 +727,11 @@ if(NOT DOLPHIN_SWITCH)
 endif()
 
 dolphin_find_optional_system_library(glslang Externals/glslang DOLPHIN_TRY_VERSIONS 15 16)
+# Installed glslang puts SPIRV headers in <glslang/SPIRV/...>, but the source tree has <SPIRV/...>
+if(glslang_TYPE STREQUAL "System")
+  find_path(GLSLANG_SPIRV_INCLUDE_DIR SPIRV/GlslangToSpv.h PATH_SUFFIXES glslang REQUIRED)
+  target_include_directories(glslang::SPIRV INTERFACE "${GLSLANG_SPIRV_INCLUDE_DIR}")
+endif()
 
 # SPIRV-Cross is used on Windows for GLSL to HLSL conversion for the Direct3D 11 and Direct3D 12
 # video backends, and on Apple devices for the Metal video backend.
@@ -741,6 +751,11 @@ if(ENABLE_VULKAN)
   if (ANDROID AND _M_ARM_64)
     dolphin_add_bundled_library(libadrenotools Externals/libadrenotools)
   endif()
+endif()
+
+if(DOLPHIN_SWITCH)
+  # Lossless Scaling 3.3's shaders and LSFG 4, for the Vulkan and the Deko3D frame generation.
+  add_subdirectory(Externals/lsfg-shared)
 endif()
 
 if(ENABLE_DEKO3D)
@@ -879,6 +894,10 @@ endif()
 if(WIN32 OR LINUX OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD" OR CMAKE_SYSTEM_NAME STREQUAL "QNX")
   dolphin_add_bundled_library(cpp-ipc Externals/cpp-ipc)
   add_definitions(-DHAVE_CPPIPC)
+endif()
+
+if(ENABLE_LOCALIZATION)
+  dolphin_find_optional_system_library(Gettext Externals/gettext)
 endif()
 
 ########################################

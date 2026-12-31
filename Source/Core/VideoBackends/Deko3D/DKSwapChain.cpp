@@ -79,7 +79,7 @@ bool DKSwapChain::Initialize()
       dk::MemBlockMaker{device, static_cast<u32>(Common::AlignUp(aligned_size * NUM_IMAGES,
                                                                  DK_MEMBLOCK_ALIGNMENT))}
           .setFlags(DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image)
-          .create();
+          .tryCreate();
   if (!m_image_memblock)
   {
     ERROR_LOG_FMT(VIDEO, "deko3d: failed to allocate swapchain image memory");
@@ -167,6 +167,16 @@ void DKSwapChain::SetVSync(bool enabled)
 bool DKSwapChain::Recreate()
 {
   Destroy();
+#ifndef __SWITCH2__
+  // A window takes a size only while no swapchain has it, and keeps the crop of the old one.
+  // (libounce sizes the Switch 2's window)
+  auto* const window = static_cast<NWindow*>(m_native_window);
+  const bool docked = appletGetOperationMode() == AppletOperationMode_Console;
+  const u32 width = docked ? 1920 : 1280;
+  const u32 height = docked ? 1080 : 720;
+  (void)nwindowSetDimensions(window, width, height);
+  (void)nwindowSetCrop(window, 0, 0, width, height);
+#endif
   return Initialize();
 }
 }

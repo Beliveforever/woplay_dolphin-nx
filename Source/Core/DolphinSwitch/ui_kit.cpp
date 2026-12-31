@@ -1,5 +1,7 @@
 #include "ui_kit.h"
 
+#include "ui_text.h"
+
 #include <SDL2/SDL_image.h>
 
 #include <algorithm>
@@ -51,11 +53,13 @@ constexpr const char *ICONS[] = {
   R"(<path d="M7 3.5h7l4 4V20a1 1 0 0 1 -1 1H7a1 1 0 0 1 -1 -1V4.5a1 1 0 0 1 1 -1zM14 3.5V8h4"/>)",
   R"(<path d="M5 3h11l4 4v13a1 1 0 0 1 -1 1H5a1 1 0 0 1 -1 -1V4a1 1 0 0 1 1 -1z"/><path d="M8 3v5h7V3M7 21v-7h10v7"/>)",
   R"(<path d="M19.6 7.4a4.8 4.8 0 0 1 -6.3 6L7.6 19.1a1.9 1.9 0 0 1 -2.7 -2.7l5.7 -5.7a4.8 4.8 0 0 1 6 -6.3l-2.8 2.8l.5 2.5l2.5 .5z"/>)",
+  R"(<rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2.4V5M15 2.4V5M9 19v2.6M15 19v2.6M2.4 9H5M2.4 15H5M19 9h2.6M19 15h2.6"/>)",
+  R"(<path fill="#fff" stroke-width=".7" d="M13.2 7.1L8.9 12.8h2.8l-.9 4.1l4.3 -5.7h-2.8z"/>)",
 };
 static_assert(std::size(ICONS) == (size_t)Icon::None);
 
 constexpr int ROUND_SIZES[] = {32, 96};
-constexpr float INSET = 10, HEADING = 34, GROUP_GAP = 14, ROW_PADDING = 16, ARROW = 34;
+constexpr float INSET = 10, HEADING = 34, GROUP_GAP = 14, ROW_PADDING = 16, ARROW = 34, CARD_HEIGHT = 100;
 constexpr int ROW_TEXT = 20;
 
 // An image out of focus, kept for as long as it's shown.
@@ -70,7 +74,7 @@ struct Marquee {
   unsigned frame = 0;
 };
 
-Host g_host;
+SDL_Renderer *g_renderer = nullptr;
 float g_width = 1280, g_height = 720, g_scale = 1;
 bool g_animations = true, g_moving = false;
 unsigned g_frame = 0;
@@ -94,7 +98,7 @@ SDL_Texture *RoundTexture(float radius) {
         pixels[(y * size + x) * 4 + 3] = (Uint8)(255 * std::clamp(size * .5f - std::hypot(x - center, y - center), 0.f, 1.f));
       }
     }
-    g_round[index] = SDL_CreateTexture(g_host.renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, size, size);
+    g_round[index] = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, size, size);
     if (g_round[index]) {
       SDL_UpdateTexture(g_round[index], nullptr, pixels.data(), size * 4);
       SDL_SetTextureBlendMode(g_round[index], SDL_BLENDMODE_BLEND);
@@ -141,7 +145,7 @@ const std::string &Shortened(const std::string &text, int size, float width) {
   size_t low = 0, high = ends.size() - 1;
   while (low < high) {
     const size_t middle = (low + high + 1) / 2;
-    if (g_host.textWidth((text.substr(0, ends[middle]) + "...").c_str(), size) <= width) {
+    if (MeasureText((text.substr(0, ends[middle]) + "...").c_str(), size) <= width) {
       low = middle;
     } else {
       high = middle - 1;
@@ -159,7 +163,7 @@ const std::string &Shortened(const std::string &text, int size, float width) {
 
 } // namespace
 
-void Init(const Host &host) { g_host = host; }
+void Init(SDL_Renderer *renderer) { g_renderer = renderer; }
 
 static bool Upright() { return g_width < g_height; }
 float Margin() { return Upright() ? 32 : 60; }
@@ -221,22 +225,22 @@ void BeginFrame() {
   ++g_frame;
 }
 
-Clip::Clip(const SDL_FRect &box) : clipped_(SDL_RenderIsClipEnabled(g_host.renderer)) {
-  SDL_RenderGetClipRect(g_host.renderer, &previous_);
+Clip::Clip(const SDL_FRect &box) : clipped_(SDL_RenderIsClipEnabled(g_renderer)) {
+  SDL_RenderGetClipRect(g_renderer, &previous_);
   const int x = (int)std::floor(box.x), y = (int)std::floor(box.y);
   SDL_Rect rect{x, y, (int)std::ceil(box.x + box.w) - x, (int)std::ceil(box.y + box.h) - y};
   if (clipped_ && !SDL_IntersectRect(&rect, &previous_, &rect)) {
     // An empty box would turn clipping off.
     rect = {-2, -2, 1, 1};
   }
-  SDL_RenderSetClipRect(g_host.renderer, &rect);
+  SDL_RenderSetClipRect(g_renderer, &rect);
 }
 
-Clip::~Clip() { SDL_RenderSetClipRect(g_host.renderer, clipped_ ? &previous_ : nullptr); }
+Clip::~Clip() { SDL_RenderSetClipRect(g_renderer, clipped_ ? &previous_ : nullptr); }
 
 void Fill(const SDL_FRect &rect, SDL_Color color) {
-  SDL_SetRenderDrawColor(g_host.renderer, color.r, color.g, color.b, color.a);
-  SDL_RenderFillRectF(g_host.renderer, &rect);
+  SDL_SetRenderDrawColor(g_renderer, color.r, color.g, color.b, color.a);
+  SDL_RenderFillRectF(g_renderer, &rect);
 }
 
 void Round(const SDL_FRect &rect, float radius, SDL_Color color) {
@@ -265,7 +269,7 @@ void Round(const SDL_FRect &rect, float radius, SDL_Color color) {
       }
     }
   }
-  SDL_RenderGeometry(g_host.renderer, texture, vertices, 16, indices, count);
+  SDL_RenderGeometry(g_renderer, texture, vertices, 16, indices, count);
 }
 
 void Ring(const SDL_FRect &rect, float radius) { Round({rect.x - 4, rect.y - 4, rect.w + 8, rect.h + 8}, radius + 4, INK); }
@@ -300,7 +304,7 @@ void Symbol(Icon icon, float x, float y, float size, SDL_Color color) {
           pixel[0] = pixel[1] = pixel[2] = 255;
         }
       }
-      it->second = SDL_CreateTextureFromSurface(g_host.renderer, surface);
+      it->second = SDL_CreateTextureFromSurface(g_renderer, surface);
     }
     SDL_FreeSurface(surface);
     SDL_FreeSurface(drawing);
@@ -317,7 +321,7 @@ void Symbol(Icon icon, float x, float y, float size, SDL_Color color) {
   const SDL_FRect destination{x - w / 2, y - h / 2, w, h};
   SDL_SetTextureColorMod(it->second, color.r, color.g, color.b);
   SDL_SetTextureAlphaMod(it->second, color.a);
-  SDL_RenderCopyF(g_host.renderer, it->second, nullptr, &destination);
+  SDL_RenderCopyF(g_renderer, it->second, nullptr, &destination);
 }
 
 void Picture(SDL_Texture *image, SDL_FRect rect, float radius, bool crop, bool bottomCorners) {
@@ -368,11 +372,11 @@ void Picture(SDL_Texture *image, SDL_FRect rect, float radius, bool crop, bool b
       indices[index++] = v;
     }
   }
-  SDL_RenderGeometry(g_host.renderer, image, vertices.data(), count * 2 + 1, indices.data(), index);
+  SDL_RenderGeometry(g_renderer, image, vertices.data(), count * 2 + 1, indices.data(), index);
 }
 
 static SDL_Texture *SmallTarget(int width, int height) {
-  SDL_Texture *texture = SDL_CreateTexture(g_host.renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, width, height);
+  SDL_Texture *texture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, width, height);
   if (texture) {
     SDL_SetTextureScaleMode(texture, SDL_ScaleModeLinear);
     SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
@@ -388,9 +392,9 @@ static SDL_Texture *MakeBlur(SDL_Texture *image, const SDL_Rect &source) {
   if (!result) {
     return nullptr;
   }
-  SDL_Texture *const previous = SDL_GetRenderTarget(g_host.renderer);
+  SDL_Texture *const previous = SDL_GetRenderTarget(g_renderer);
   float scaleX = 1, scaleY = 1;
-  SDL_RenderGetScale(g_host.renderer, &scaleX, &scaleY);
+  SDL_RenderGetScale(g_renderer, &scaleX, &scaleY);
   Uint8 alpha = 255;
   SDL_GetTextureAlphaMod(image, &alpha);
   SDL_SetTextureAlphaMod(image, 255);
@@ -398,13 +402,13 @@ static SDL_Texture *MakeBlur(SDL_Texture *image, const SDL_Rect &source) {
     if (i < count && !g_shrunk[i]) {
       g_shrunk[i] = SmallTarget(sizes[i][0], sizes[i][1]);
     }
-    SDL_SetRenderTarget(g_host.renderer, i < count ? g_shrunk[i] : result);
-    SDL_RenderSetScale(g_host.renderer, 1, 1);
-    SDL_RenderSetClipRect(g_host.renderer, nullptr);
-    SDL_SetRenderDrawColor(g_host.renderer, 0, 0, 0, 0);
-    SDL_RenderClear(g_host.renderer);
+    SDL_SetRenderTarget(g_renderer, i < count ? g_shrunk[i] : result);
+    SDL_RenderSetScale(g_renderer, 1, 1);
+    SDL_RenderSetClipRect(g_renderer, nullptr);
+    SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, 0);
+    SDL_RenderClear(g_renderer);
     if (i < count) {
-      SDL_RenderCopy(g_host.renderer, i ? g_shrunk[i - 1] : image, i ? nullptr : &source, nullptr);
+      SDL_RenderCopy(g_renderer, i ? g_shrunk[i - 1] : image, i ? nullptr : &source, nullptr);
       continue;
     }
     constexpr int reach = 2;
@@ -414,14 +418,14 @@ static SDL_Texture *MakeBlur(SDL_Texture *image, const SDL_Rect &source) {
         // Larger than the target, so that each of them covers its edges.
         const SDL_FRect shifted{(x - reach) * 1.3f, (y - reach) * 1.3f, sizes[count - 1][0] + reach * 2.6f, sizes[count - 1][1] + reach * 2.6f};
         SDL_SetTextureAlphaMod(g_shrunk[i - 1], (Uint8)(255 / ++taps));
-        SDL_RenderCopyF(g_host.renderer, g_shrunk[i - 1], nullptr, &shifted);
+        SDL_RenderCopyF(g_renderer, g_shrunk[i - 1], nullptr, &shifted);
       }
     }
     SDL_SetTextureAlphaMod(g_shrunk[i - 1], 255);
   }
   SDL_SetTextureAlphaMod(image, alpha);
-  SDL_SetRenderTarget(g_host.renderer, previous);
-  SDL_RenderSetScale(g_host.renderer, scaleX, scaleY);
+  SDL_SetRenderTarget(g_renderer, previous);
+  SDL_RenderSetScale(g_renderer, scaleX, scaleY);
   SDL_SetTextureColorMod(result, 205, 205, 205);
   return result;
 }
@@ -471,12 +475,12 @@ void Framed(SDL_Texture *image, const SDL_FRect &rect, float radius, float inset
   Picture(image, picture, corner, true);
 }
 
-float TextWidth(const std::string &text, int size) { return text.empty() ? 0 : (float)g_host.textWidth(text.c_str(), size); }
+float TextWidth(const std::string &text, int size) { return text.empty() ? 0 : (float)MeasureText(text.c_str(), size); }
 float LineHeight(int size) { return (float)size + 8; }
 
 void Text(float x, float y, const std::string &text, int size, SDL_Color color) {
   if (!text.empty()) {
-    g_host.drawText(x, y, text.c_str(), size, color);
+    DrawText(x, y, text.c_str(), size, color);
   }
 }
 
@@ -489,7 +493,7 @@ void Line(const SDL_FRect &box, const std::string &text, int size, SDL_Color col
   const bool fits = overflow < 2, moves = !fits && scrolls && g_animations;
   const std::string &shown = fits || moves ? text : Shortened(text, size, box.w);
   const float x = moves ? box.x - MarqueeOffset(box, text, overflow) : fits ? box.x + (box.w - width) * (align + 1) / 2 : box.x;
-  const float height = (float)g_host.textHeight(size), y = box.y + (box.h - height) / 2;
+  const float height = (float)TextHeight(size), y = box.y + (box.h - height) / 2;
   // Only the width is limited: accents can reach above a low box.
   const Clip clip({box.x - 1, std::min(box.y, y) - 4, box.w + 2, std::max(box.h, height) + 8});
   Text(x, y, shown, size, color);
@@ -610,7 +614,9 @@ void Switch(float right, float centerY, float height, bool on, bool enabled, SDL
 
 void Progress(const SDL_FRect &rect, double fraction) {
   Round(rect, rect.h / 2, SWITCH_OFF);
-  Round({rect.x, rect.y, std::max(rect.h, rect.w * (float)std::clamp(fraction, 0.0, 1.0)), rect.h}, rect.h / 2, ACCENT);
+  if (fraction > 0) {
+    Round({rect.x, rect.y, std::max(rect.h, rect.w * (float)std::min(fraction, 1.0)), rect.h}, rect.h / 2, ACCENT);
+  }
 }
 
 void PageHeader(const std::string &title, const std::string &detail, const std::string &context) {
@@ -723,11 +729,17 @@ SDL_FRect DrawCard(const SDL_FRect &rect, const Card &card, bool selected, SDL_F
   return picture;
 }
 
-void List::Layout(const SDL_FRect &area, int count, std::vector<Group> groups, bool fill) {
+float List::Height(int index) const { return card_ && index == 0 ? CARD_HEIGHT : ROW_HEIGHT; }
+
+void List::Layout(const SDL_FRect &area, int count, std::vector<Group> groups, bool fill, bool card) {
   groups_ = std::move(groups);
   if (groups_.empty() || groups_[0].first != 0) {
     groups_.insert(groups_.begin(), Group{});
   }
+  if (card && (groups_.size() == 1 || groups_[1].first != 1)) {
+    groups_.insert(groups_.begin() + 1, Group{1, {}});
+  }
+  card_ = card;
   count_ = count;
   tops_.resize(count);
   float y = INSET;
@@ -738,7 +750,7 @@ void List::Layout(const SDL_FRect &area, int count, std::vector<Group> groups, b
       ++group;
     }
     tops_[i] = y;
-    y += ROW_HEIGHT;
+    y += Height(i);
   }
   content_ = y + INSET;
   panel_ = {area.x, area.y, area.w, fill ? area.h : std::min(area.h, content_)};
@@ -746,7 +758,7 @@ void List::Layout(const SDL_FRect &area, int count, std::vector<Group> groups, b
 
 SDL_FRect List::RowRect(int index) const {
   const float top = index >= 0 && index < (int)tops_.size() ? tops_[index] : 0;
-  return {panel_.x + 14, panel_.y + top - std::max(0.f, scroll_), panel_.w - 28, ROW_HEIGHT};
+  return {panel_.x + 14, panel_.y + top - std::max(0.f, scroll_), panel_.w - 28, Height(index)};
 }
 
 int List::Hit(float x, float y) const {
@@ -772,12 +784,36 @@ int List::HitArrow(const Row &row, float x) const {
   return x >= box.x + box.w ? 1 : x >= box.x - ARROW && x < box.x ? -1 : 0;
 }
 
+// The logo lights up with the switch.
+static void DrawCardRow(const SDL_FRect &rect, const Row &item, bool selected) {
+  constexpr float BADGE = 72, PADDING = 14, SWITCH = 38;
+  const float middle = rect.y + rect.h / 2;
+  Round(rect, 18, selected ? INK : item.on ? TILE_SELECTED : FAINT);
+
+  const SDL_FRect badge{rect.x + PADDING, middle - BADGE / 2, BADGE, BADGE};
+  Round(badge, 18, selected ? TILE_FOCUSED : item.on ? SDL_Color{61, 183, 235, 52} : BUTTON);
+  const float center = badge.x + BADGE / 2;
+  Symbol(Icon::Chip, center, middle, 56, item.on ? BLUE : SOFT);
+  Symbol(Icon::Bolt, center, middle, 56, item.on ? SDL_Color{255, 208, 92, 255} : SOFT);
+
+  float right = rect.x + rect.w - 24;
+  Switch(right, middle, SWITCH, item.on, item.enabled, ROW_SWITCH);
+  right -= std::round(SWITCH * 56 / 30) + 16;
+  const float width = TextWidth(item.value, 22) + 2;
+  Line({right - width, rect.y, width, rect.h}, item.value, 22, selected ? ON_INK : item.on ? INK : SOFT, 1, true);
+  right -= width + 20;
+
+  const float left = badge.x + BADGE + 20, title = LineHeight(25), detail = LineHeight(18), top = middle - (title + detail + 2) / 2;
+  Line({left, top, right - left, title}, item.label, 25, selected ? ON_INK : INK, -1, false, true);
+  Line({left, top + title + 2, right - left, detail}, item.detail, 18, selected ? SDL_Color{58, 74, 98, 255} : SOFT, -1, selected);
+}
+
 void List::Draw(int selection, const std::function<Row(int)> &row) {
   auto startsGroup = [&](int i) { return std::any_of(groups_.begin(), groups_.end(), [&](const Group &group) { return group.first == i; }); };
   const float last = std::max(0.f, content_ - panel_.h);
   if (selection >= 0 && selection < count_) {
     const float above = startsGroup(selection) ? HEADING + INSET : ROW_HEIGHT * .7f;
-    const float below = ROW_HEIGHT + (selection + 1 == count_ ? INSET : ROW_HEIGHT * .7f);
+    const float below = Height(selection) + (selection + 1 == count_ ? INSET : ROW_HEIGHT * .7f);
     const float high = tops_[selection] - above;
     target_ = std::clamp(target_, std::min(high, tops_[selection] + below - panel_.h), high);
   }
@@ -793,7 +829,7 @@ void List::Draw(int selection, const std::function<Row(int)> &row) {
   const Clip clip({panel_.x, panel_.y + 4, panel_.w, panel_.h - 8});
   for (size_t i = 0; i < groups_.size(); ++i) {
     const int begin = groups_[i].first, end = i + 1 < groups_.size() ? groups_[i + 1].first : count_;
-    if (begin >= end) {
+    if (begin >= end || (card_ && begin == 0)) {
       continue;
     }
     const float title = groups_[i].title.empty() ? 0 : HEADING;
@@ -808,6 +844,10 @@ void List::Draw(int selection, const std::function<Row(int)> &row) {
     }
     const Row item = row(i);
     const bool selected = i == selection;
+    if (item.kind == Row::Card) {
+      DrawCardRow(rect, item, selected);
+      continue;
+    }
     const float middle = rect.y + rect.h / 2;
     if (selected) {
       Round(rect, 14, INK);

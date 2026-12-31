@@ -3,15 +3,17 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BUILD_DIR="${DOLPHIN_SWITCH_BUILD_DIR:-${ROOT}/build-switch}"
-MESA_SDK_ZIP="${1:-${DOLPHIN_SWITCH_MESA_SDK_ZIP:-}}"
+# mesa-nx's newest SDK
+DEFAULT_SDK_ZIP="$(printf '%s\n' "${ROOT}"/../mesa-nx/dist/mesa-*-switch-unified-horizon-sdk.zip | sort -V | tail -n 1)"
+MESA_SDK_ZIP="${1:-${DOLPHIN_SWITCH_MESA_SDK_ZIP:-${DEFAULT_SDK_ZIP}}}"
 DEVKITPRO="${DEVKITPRO:-/opt/devkitpro}"
 DEVKITA64="${DEVKITA64:-${DEVKITPRO}/devkitA64}"
 JOBS="${DOLPHIN_SWITCH_JOBS:-18}"
-RELEASE_VERSION="${DOLPHIN_SWITCH_RELEASE_VERSION:-1.2.5}"
+RELEASE_VERSION="${DOLPHIN_SWITCH_RELEASE_VERSION:-1.2.6}"
 
-if [[ -z "${MESA_SDK_ZIP}" ]]; then
-  echo "Usage: $0 <mesa-switch-unified-sdk.zip>" >&2
-  echo "Alternatively set DOLPHIN_SWITCH_MESA_SDK_ZIP." >&2
+if [[ ! -f "${MESA_SDK_ZIP}" ]]; then
+  echo "Missing: ${MESA_SDK_ZIP}" >&2
+  echo "Usage: $0 [mesa-switch-unified-horizon-sdk.zip]" >&2
   exit 1
 fi
 
@@ -35,6 +37,14 @@ if command -v cygpath >/dev/null 2>&1; then
 else
   export TEMP="${TMPDIR}"
   export TMP="${TMPDIR}"
+fi
+
+# mesa-nx's newest deko3d goes over devkitPro's
+DEKO3D_SDK_ZIP="$(printf '%s\n' "${ROOT}"/../mesa-nx/dist/deko3d-*-switch-horizon-sdk.zip | sort -V | tail -n 1)"
+if [[ -f "${DEKO3D_SDK_ZIP}" ]] &&
+  ! bsdtar -xOf "${DEKO3D_SDK_ZIP}" opt/devkitpro/libnx/deko3d.sha256 | (cd "${DEVKITPRO}" && sha256sum --check --status 2>/dev/null); then
+  echo "Installing ${DEKO3D_SDK_ZIP##*/}"
+  bsdtar -xmf "${DEKO3D_SDK_ZIP}" -C "${DEVKITPRO}" --strip-components 2
 fi
 
 bash "${ROOT}/Tools/Switch/prepare_mesa_sdk.sh" "${MESA_SDK_ZIP}" \

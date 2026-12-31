@@ -1,6 +1,6 @@
 set(DOLPHIN_SWITCH_RELEASE_NAME "Dolphin")
 set(DOLPHIN_SWITCH_RELEASE_AUTHOR "naga")
-set(DOLPHIN_SWITCH_RELEASE_VERSION "1.2.5" CACHE STRING
+set(DOLPHIN_SWITCH_RELEASE_VERSION "1.2.6" CACHE STRING
     "Semantic release version for the standalone Nintendo Switch frontend")
 
 add_executable(dolphin-switch
@@ -12,6 +12,8 @@ add_executable(dolphin-switch
   EmbeddedRuntime.h
   Deko3DName.h
   ExceptionStack.c
+  file_ops.cpp
+  file_ops.h
   Forwarder.h
   ForwarderStructs.h
   FrameGeneration.cpp
@@ -40,8 +42,12 @@ add_executable(dolphin-switch
   SystemLanguage.h
   UiAudio.cpp
   UiAudio.h
+  ui_image.cpp
+  ui_image.h
   ui_kit.cpp
   ui_kit.h
+  ui_text.cpp
+  ui_text.h
   Updater.cpp
   Updater.h
 )
@@ -59,6 +65,7 @@ target_include_directories(dolphin-switch PRIVATE
   "${NX_ROOT}/include"
   "${DEVKITPRO}/portlibs/switch/include"
   "${CMAKE_SOURCE_DIR}/Externals/lsfg/include"
+  "${CMAKE_SOURCE_DIR}/Externals/lsfg-shared/public"
 )
 
 if(NOT DOLPHIN_SWITCH_DEKO3D_RUNTIME)
@@ -85,6 +92,7 @@ target_link_libraries(dolphin-switch PRIVATE
   Switch::Expat
   OpenGL::EGL
   smb2
+  libusbhsfs
   turbojpeg
   zstd::zstd
   ZLIB::ZLIB
@@ -93,7 +101,6 @@ if(DOLPHIN_SWITCH2)
   # kaiHEN's JIT provider: libounce's jit* functions reference it weakly.
   target_link_libraries(dolphin-switch PRIVATE kaihen)
 else()
-  target_link_libraries(dolphin-switch PRIVATE libusbhsfs)
   include("${CMAKE_SOURCE_DIR}/../GBAStationEX/tools/cores/native/nx_module.cmake")
   woplay_switch_module(dolphin-switch)
 endif()
@@ -101,6 +108,9 @@ endif()
 target_link_options(dolphin-switch PRIVATE
   -Wl,--gc-sections
   -Wl,--build-id=none
+  # (SDL's audio driver calls these: see Audio.cpp)
+  -Wl,--wrap=audrvUpdate
+  -Wl,--wrap=audrvVoiceAddWaveBuf
 )
 
 # The Switch 2 build is dolphin-nx2.nro, with the drako3d runtime (dolphin-drako3d.nro) in its RomFS.
@@ -197,7 +207,8 @@ if(NOT DOLPHIN_SWITCH_DEKO3D_RUNTIME AND DOLPHIN_SWITCH_BUNDLE_DEKO3D)
   if(DOLPHIN_SWITCH2)
     set(_runtime_name dolphin-drako3d)
     set(_runtime_toolchain "${CMAKE_SOURCE_DIR}/CMake/Toolchain-Switch2.cmake")
-    set(_runtime_platform_args)
+    set(_runtime_platform_args
+      "-DFETCHCONTENT_SOURCE_DIR_LIBUSBHSFS=${libusbhsfs_SOURCE_DIR}")
   else()
     set(_runtime_name dolphin-deko3d)
     set(_runtime_toolchain "${CMAKE_SOURCE_DIR}/CMake/Toolchain-Switch.cmake")

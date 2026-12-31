@@ -29,6 +29,7 @@ if(SWITCH_UAM2RT_REVISION)
   set(LSFG_UAM_COMMIT "${SWITCH_UAM2RT_REVISION}")
 else()
   lsfg_revision("${UAM_ROOT}" LSFG_UAM_COMMIT)
+  string(APPEND LSFG_UAM_COMMIT "-${UAM_PATCHES_HASH}")
 endif()
 configure_file(version.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/include/lsfg/common/version.hpp" @ONLY)
 
@@ -72,4 +73,4 @@ PRIVATE
 set_target_properties(lsfg PROPERTIES CXX_STANDARD 20 CXX_EXTENSIONS OFF)
 target_compile_options(lsfg PRIVATE -w)
 set_source_files_properties(src/translate.cpp PROPERTIES COMPILE_OPTIONS "-fexceptions;-fno-lto")
-target_link_libraries(lsfg PRIVATE lsfg_spirv_cross uam)
+target_link_libraries(lsfg PRIVATE lsfg-shared lsfg_spirv_cross uam)

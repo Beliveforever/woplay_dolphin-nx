@@ -14,11 +14,13 @@ export PATH="/usr/bin:/bin:${PATH:-}"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BUILD_DIR="${DOLPHIN_SWITCH2_BUILD_DIR:-${ROOT}/build-switch2}"
-MESA_SDK_ZIP="${1:-${DOLPHIN_SWITCH2_MESA_SDK_ZIP:-${ROOT}/../mesa-nx/dist/mesa-26.3.1-switch2-horizon-sdk.zip}}"
+# mesa-nx's newest SDK
+DEFAULT_SDK_ZIP="$(printf '%s\n' "${ROOT}"/../mesa-nx/dist/mesa-*-switch2-horizon-sdk.zip | sort -V | tail -n 1)"
+MESA_SDK_ZIP="${1:-${DOLPHIN_SWITCH2_MESA_SDK_ZIP:-${DEFAULT_SDK_ZIP}}}"
 DEVKITPRO="${DEVKITPRO:-/opt/devkitpro}"
 DEVKITA64="${DEVKITA64:-${DEVKITPRO}/devkitA64}"
 JOBS="${DOLPHIN_SWITCH2_JOBS:-${DOLPHIN_SWITCH_JOBS:-18}}"
-RELEASE_VERSION="${DOLPHIN_SWITCH_RELEASE_VERSION:-1.2.5}"
+RELEASE_VERSION="${DOLPHIN_SWITCH_RELEASE_VERSION:-1.2.6}"
 LTO="${DOLPHIN_SWITCH2_LTO:-ON}"
 
 if [[ ! -f "${DEVKITPRO}/libounce/cmake/Switch2.cmake" ]]; then
@@ -45,6 +47,14 @@ if command -v cygpath >/dev/null 2>&1; then
 else
   export TEMP="${TMPDIR}"
   export TMP="${TMPDIR}"
+fi
+
+# mesa-nx's newest drako3d goes over devkitPro's
+DRAKO3D_SDK_ZIP="$(printf '%s\n' "${ROOT}"/../mesa-nx/dist/drako3d-*-switch2-horizon-sdk.zip | sort -V | tail -n 1)"
+if [[ -f "${DRAKO3D_SDK_ZIP}" ]] &&
+  ! bsdtar -xOf "${DRAKO3D_SDK_ZIP}" opt/devkitpro/libounce/drako3d.sha256 | (cd "${DEVKITPRO}" && sha256sum --check --status 2>/dev/null); then
+  echo "Installing ${DRAKO3D_SDK_ZIP##*/}"
+  bsdtar -xmf "${DRAKO3D_SDK_ZIP}" -C "${DEVKITPRO}" --strip-components 2
 fi
 
 bash "${ROOT}/Tools/Switch/prepare_mesa_sdk_switch2.sh" "${MESA_SDK_ZIP}" "${BUILD_DIR}/mesa-sdk"

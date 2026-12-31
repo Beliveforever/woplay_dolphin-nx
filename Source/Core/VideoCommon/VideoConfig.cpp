@@ -13,6 +13,7 @@
 #include "Common/CPUDetect.h"
 #include "Common/CommonTypes.h"
 #include "Common/Contains.h"
+#include "Common/Logging/Log.h"
 
 #include "Core/CPUThreadConfigCallback.h"
 #include "Core/Config/GraphicsSettings.h"
@@ -168,6 +169,7 @@ void VideoConfig::Refresh()
   const float flow = Config::Get(Config::GFX_LSFG_FLOW_SCALE);
   frame_generation.flow_scale = flow > 0.75f ? 1 : flow > 0.375f ? 2 : 4;
   frame_generation.performance = Config::Get(Config::GFX_LSFG_PERFORMANCE_MODE);
+  frame_generation.lsfg4 = Config::Get(Config::GFX_LSFG_MODEL) == 4;
 #ifdef __SWITCH2__
   frame_generation.fp16 = Config::Get(Config::GFX_LSFG_FP16);
 #else
@@ -234,6 +236,12 @@ void VideoConfig::VerifyValidity()
 
   if (!Common::Contains(g_backend_info.AAModes, iMultisamples))
     iMultisamples = 1;
+
+  if (stereo_mode < StereoMode::Off || stereo_mode > StereoMode::Passive)
+  {
+    ERROR_LOG_FMT(VIDEO, "Invalid stereo mode: {}", std::to_underlying(stereo_mode));
+    stereo_mode = StereoMode::Off;
+  }
 
   if (stereo_mode != StereoMode::Off)
   {

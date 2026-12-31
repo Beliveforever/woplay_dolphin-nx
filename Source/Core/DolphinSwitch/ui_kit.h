@@ -43,18 +43,10 @@ constexpr float RAIL_GAP = 20, RAIL_PITCH = 54;
 
 enum class Icon {
   Play, Settings, Display, Sound, Pad, Network, System, Cup, Cheats, Exit, Frames, Delete, Disc, Info, Players, Back, Next,
-  Check, Reset, Clock, Grid, Download, Star, Folder, Brush, Home, Edit, Image, Broom, Card, Usb, Plus, File, Save, Wrench, None
+  Check, Reset, Clock, Grid, Download, Star, Folder, Brush, Home, Edit, Image, Broom, Card, Usb, Plus, File, Save, Wrench, Chip, Bolt, None
 };
 
-// What the launcher provides.
-struct Host {
-  SDL_Renderer *renderer = nullptr;
-  std::function<void(float x, float y, const char *text, int size, SDL_Color color)> drawText;
-  std::function<int(const char *text, int size)> textWidth;
-  std::function<int(int size)> textHeight;
-};
-
-void Init(const Host &host);
+void Init(SDL_Renderer *renderer);
 void Shutdown();
 // The page's size, and how many output pixels one of its units has. Also after changing the font.
 void SetOutput(float width, float height, float scale);
@@ -147,8 +139,9 @@ struct Card {
 SDL_FRect DrawCard(const SDL_FRect &rect, const Card &card, bool selected, SDL_FRect *button = nullptr);
 
 struct Row {
-  enum Kind { Value, Opens, Stepped, Toggle };
-  std::string label, value;
+  // A card is a switch too, with its detail below the label and its value beside the switch.
+  enum Kind { Value, Opens, Stepped, Toggle, Card };
+  std::string label, value, detail;
   Kind kind = Value;
   bool on = false;
   bool enabled = true;
@@ -164,8 +157,9 @@ public:
     int first = 0;
     std::string title;
   };
-  // Set before every use. With fill, the panel keeps its height when there are few rows.
-  void Layout(const SDL_FRect &area, int count, std::vector<Group> groups = {}, bool fill = false);
+  // Set before every use. With fill, the panel keeps its height when there are few rows. With card, the first row is a
+  // card: taller, and apart from the others.
+  void Layout(const SDL_FRect &area, int count, std::vector<Group> groups = {}, bool fill = false, bool card = false);
   void Draw(int selection, const std::function<Row(int)> &row);
   // The row at a point, or -1.
   int Hit(float x, float y) const;
@@ -177,12 +171,14 @@ public:
   void Reset() { scroll_ = -1; }
 
 private:
+  float Height(int index) const;
   SDL_FRect ValueBox(const Row &row, const SDL_FRect &rect) const;
   SDL_FRect panel_{};
   std::vector<Group> groups_;
   std::vector<float> tops_;
   float content_ = 0, scroll_ = -1, target_ = 0;
   int count_ = 0;
+  bool card_ = false;
 };
 
 struct Category {

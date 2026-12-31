@@ -123,26 +123,6 @@ struct PendingAlert
 
 std::vector<PendingAlert> s_pending_alerts;
 
-constexpr std::string_view VULKAN_RETURN_ARGUMENT = "--dolphin-vulkan-return";
-
-bool ScheduleLauncherRestart(const std::string& launcher_path)
-{
-  if (launcher_path.empty() || !envHasNextLoad())
-  {
-    std::fprintf(stderr,
-                 "[Dolphin Switch] Vulkan return: hbloader relaunch is unavailable; exiting "
-                 "instead of reusing the released display layer\n");
-    return false;
-  }
-
-  const std::string arguments = fmt::format("\"{}\" {}", launcher_path, VULKAN_RETURN_ARGUMENT);
-  const Result result = envSetNextLoad(launcher_path.c_str(), arguments.c_str());
-  if (R_FAILED(result))
-    std::fprintf(stderr, "[Dolphin Switch] failed to schedule launcher restart: %08x\n",
-                 static_cast<unsigned int>(result));
-  return R_SUCCEEDED(result);
-}
-
 bool ConfigureDefaultNWindow(NWindow* window, u32 width, u32 height)
 {
   if (!window || !nwindowIsValid(window))
@@ -1145,6 +1125,7 @@ std::string PrepareDefaultIso()
 SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
                              const std::string& launcher_path)
 {
+  (void)TakePendingAlerts();  // (what the launcher's tools reported)
   Core::System& system = Core::System::GetInstance();
   DolphinSwitch::LaunchRequest resolved_request = request;
 
@@ -1261,13 +1242,14 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
 #ifdef DOLPHIN_SWITCH_DEKO3D_RUNTIME
     Config::SetCurrent(Config::MAIN_GFX_BACKEND, std::string("Deko3D"));
     if (Config::Get(Config::GFX_LSFG_ENABLED) &&
-        Deko3D::FrameGeneration::GetShaderStatus() ==
+        Deko3D::FrameGeneration::GetShaderStatus(Config::Get(Config::GFX_LSFG_MODEL) == 4) ==
             Deko3D::FrameGeneration::ShaderStatus::NotPrepared)
     {
       consoleInit(nullptr);
       std::printf("Loading " DEKO3D_DISPLAY_NAME " LSFG...\n\n");
       consoleUpdate(nullptr);
-      handoff_error = Deko3D::FrameGeneration::PrepareShaders([](u32 compiled, u32 total) {
+      const bool lsfg4 = Config::Get(Config::GFX_LSFG_MODEL) == 4;
+      handoff_error = Deko3D::FrameGeneration::PrepareShaders(lsfg4, [](u32 compiled, u32 total) {
         std::printf("\r%u%%", total ? compiled * 100 / total : 0);
         consoleUpdate(nullptr);
         if (!appletMainLoop())
@@ -1777,15 +1759,6 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
     if (operation_mode_generation != handled_operation_mode_generation)
     {
       handled_operation_mode_generation = operation_mode_generation;
-#if defined(__SWITCH2__)
-      // (handled above: libounce resized the default window for the new mode)
-#elif defined(HAS_DEKO3D)
-      const bool now_docked = appletGetOperationMode() == AppletOperationMode_Console;
-      const u32 new_width = now_docked ? 1920 : 1280;
-      const u32 new_height = now_docked ? 1080 : 720;
-      (void)nwindowSetDimensions(window, new_width, new_height);
-      (void)nwindowSetCrop(window, 0, 0, new_width, new_height);
-#endif
       if (g_presenter)
       {
         g_presenter->ResizeSurface();
@@ -1939,8 +1912,7 @@ int main(int argc, char** argv)
   UICommon::SetUserDirectory("sdmc:/switch/dolphin");
 #endif
   (void)File::CreateDirs(File::GetUserPath(D_CONFIG_IDX));
-  // The SDL launcher must remain single-threaded. A game can temporarily
-  // override these defaults through its graphics settings.
+  // No glthread in the launcher.
   setenv("MESA_SWITCH_GLTHREAD", "0", 1);
   setenv("MESA_SWITCH_GL_DRIVER", "nvc0", 1);
   if (!self_path.empty())
@@ -2086,6 +2058,8 @@ int main(int argc, char** argv)
 #if defined(__SWITCH2__) && !defined(DOLPHIN_SWITCH_DEKO3D_RUNTIME)
     // (after the launcher's GL: the game's Vulkan or OpenGL renderer opens the GPU again)
     nx2MesaGpuRecover();
+    // (and after its window, which had a size of its own)
+    nx2DisplayInit();
 #endif
     const SessionResult result = RunGameSession(*request, launcher_path);
 #if defined(__SWITCH2__) && !defined(DOLPHIN_SWITCH_DEKO3D_RUNTIME)
@@ -2109,7 +2083,8 @@ int main(int argc, char** argv)
 #endif
     if (result.restart_launcher)
     {
-      (void)ScheduleLauncherRestart(launcher_path);
+      (void)DolphinSwitch::EmbeddedRuntime::ReturnToLauncher(launcher_path,
+                                                             result.launcher_message);
       break;
     }
     launcher_message = result.launcher_message;

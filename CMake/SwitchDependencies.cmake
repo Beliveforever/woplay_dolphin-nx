@@ -80,9 +80,12 @@ FetchContent_MakeAvailable(switch_libsmb2)
 target_compile_options(smb2 PRIVATE -UNEED_READV -UNEED_WRITEV)
 target_compile_definitions(smb2 PRIVATE AES128_ECB_encrypt=smb2_AES128_ECB_encrypt)
 
-# USB drives (libusbhsfs): Switch only. On the Switch 2, kaiHEN's usb:hs never answers and every later
-# program's services then hang until a reboot (DolphinSwitch/Storage.cpp has no USB drives there).
-if(NOT DOLPHIN_SWITCH2)
+# USB drives (libusbhsfs). The Switch 2 has another version of usb:hs.
+if(DOLPHIN_SWITCH2)
+  set(USBHS2_GUARD_FILE "sdmc:/switch/dolphin/.usb_init")
+  include("${CMAKE_SOURCE_DIR}/Tools/Switch/libusbhsfs/switch2/UsbHsFs.cmake")
+  usbhsfs_switch2_fetch()
+else()
   # Enable NTFS on its own: USBHSFS_GPL would also pull in EXT2/3/4.
   set(USBHSFS_GPL OFF CACHE BOOL "" FORCE)
   set(USBHSFS_NTFS ON CACHE BOOL "" FORCE)
@@ -128,6 +131,7 @@ if(NOT DOLPHIN_SWITCH2)
     "${CMAKE_SOURCE_DIR}/Tools/Switch/libusbhsfs/0001-add-uasp-transport-hooks.patch"
     "${CMAKE_SOURCE_DIR}/Tools/Switch/libusbhsfs/0002-fallback-to-bot-interface.patch"
     "${CMAKE_SOURCE_DIR}/Tools/Switch/libusbhsfs/0003-cleanup-after-uasp-reset.patch"
+    "${CMAKE_SOURCE_DIR}/Tools/Switch/libusbhsfs/0004-limit-wait-for-exit-event.patch"
   )
   foreach(_switch_libusbhsfs_patch IN LISTS _switch_libusbhsfs_patches)
     execute_process(

@@ -233,7 +233,7 @@ const Info<bool> MAIN_SWITCH_TOUCHSCREEN_CLICK{{System::Main, "Core", "SwitchTou
 #ifdef __SWITCH2__
 const Info<bool> MAIN_SWITCH_JOYCON_MOUSE_POINTER{
     {System::Main, "Core", "SwitchJoyConMousePointer"}, false};
-const Info<bool> MAIN_SWITCH_KEEP_CPU_BOOST{{System::Main, "Switch", "KeepCpuBoost"}, true};
+const Info<bool> MAIN_SWITCH_KEEP_CPU_BOOST{{System::Main, "Switch", "KeepCpuBoost"}, false};
 const Info<int> MAIN_SWITCH_GAMESHARE_PLAYER{{System::Main, "Switch", "GameSharePlayer"}, 0};
 #endif
 const Info<GBAScreens> MAIN_SWITCH_GBA_SCREENS{{System::Main, "Switch", "GBAScreens"},
@@ -639,7 +639,7 @@ static std::string SaveUSBWhitelistToString(const std::set<USBUtils::DeviceInfo>
   std::ostringstream oss;
   for (const auto& device : devices)
     oss << device.ToString() << ',';
-  std::string devices_string = oss.str();
+  std::string devices_string = std::move(oss).str();
   if (!devices_string.empty())
     devices_string.pop_back();
   return devices_string;

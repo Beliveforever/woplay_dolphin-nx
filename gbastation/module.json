@@ -2,7 +2,7 @@
   "id": "dolphin",
   "name": "Dolphin",
   "nro": "dolphin.nro",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "settings": "../../config/cores/dolphin/settings.json",
   "system_dir": "dolphin",
   "systems": [

@@ -10,8 +10,8 @@
 #include <switch.h>
 
 #include <dirent.h>
+#include <sys/iosupport.h>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -29,13 +29,11 @@
 #include <deque>
 #include <filesystem>
 #include <functional>
-#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <ranges>
-#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -81,7 +79,10 @@
 #include "DolphinSwitch/SystemLanguage.h"
 #include "DolphinSwitch/UiAudio.h"
 #include "DolphinSwitch/Updater.h"
+#include "DolphinSwitch/file_ops.h"
+#include "DolphinSwitch/ui_image.h"
 #include "DolphinSwitch/ui_kit.h"
+#include "DolphinSwitch/ui_text.h"
 #include "InputCommon/ControllerInterface/Switch/Switch.h"
 #include "UICommon/GameFile.h"
 #include "UICommon/GameFileCache.h"
@@ -89,10 +90,6 @@
 #include "VideoCommon/GraphicsModSystem/Config/GraphicsModGroup.h"
 #include "VideoCommon/PostProcessing.h"
 #include "VideoCommon/VideoConfig.h"
-
-#ifdef __SWITCH2__
-#include "Common/nx2_platform.h"
-#endif
 
 namespace DolphinSwitch
 {
@@ -113,16 +110,6 @@ constexpr int COVER_REQUEST_BUDGET = 48;
 constexpr int COVER_UPLOAD_BUDGET = 2;
 constexpr std::size_t COVER_JOB_LIMIT = 96;
 constexpr std::size_t COVER_READY_LIMIT = 4;
-constexpr std::size_t TEXT_CACHE_LIMIT = 512;
-constexpr std::size_t TEXT_CACHE_BYTES = 12 * 1024 * 1024;  // up to 1080p: see TextCacheBudget
-// Text textures have the output's resolution, so the budget grows with the square of the UI scale:
-// a 4K screen's text would not fit a 1080p budget and would be drawn again every frame.
-std::size_t TextCacheBudget(float font_scale)
-{
-  const float scale = std::max(1.5f, font_scale) / 1.5f;
-  return static_cast<std::size_t>(static_cast<float>(TEXT_CACHE_BYTES) * scale * scale);
-}
-constexpr std::size_t METRIC_CACHE_LIMIT = 2048;
 constexpr std::size_t BUSY_TASK_STACK_SIZE = 2 * 1024 * 1024;
 
 // SDL's B button is the physical A button on Switch.
@@ -145,7 +132,9 @@ enum class GameAction
   Settings,
   Favorite,
   Cover,
+#ifndef __SWITCH2__
   Shortcut,
+#endif
   Rename,
   Content,
   Shaders,
@@ -156,11 +145,40 @@ enum class GameAction
 
 constexpr std::size_t GAME_MENU_TILES = 5;
 
+// Wakes the UI, which waits for events, from another thread.
+void WakeUi()
+{
+  SDL_Event wake{};
+  wake.type = SDL_USEREVENT;
+  SDL_PushEvent(&wake);
+}
+
+// While one exists the console doesn't go to sleep by itself: that would cut off the network and
+// USB drives.
+class StayAwake
+{
+public:
+  StayAwake()
+  {
+    if (s_count++ == 0)
+      appletSetMediaPlaybackState(true);
+  }
+  ~StayAwake()
+  {
+    if (--s_count == 0)
+      appletSetMediaPlaybackState(false);
+  }
+  StayAwake(const StayAwake&) = delete;
+  StayAwake& operator=(const StayAwake&) = delete;
+
+private:
+  static inline int s_count = 0;
+};
+
 struct BusyTaskThreadContext
 {
   const std::function<void()>* task = nullptr;
   std::atomic<bool>* complete = nullptr;
-  std::atomic_bool* cancel = nullptr;
 };
 
 void BusyTaskThreadEntry(void* userdata)
@@ -168,10 +186,7 @@ void BusyTaskThreadEntry(void* userdata)
   auto* context = static_cast<BusyTaskThreadContext*>(userdata);
   (*context->task)();
   context->complete->store(true, std::memory_order_release);
-  SDL_Event wake{};
-  wake.type = SDL_USEREVENT;
-  wake.user.code = 0x42555359;  // BUSY: cancellable launcher task completed.
-  SDL_PushEvent(&wake);
+  WakeUi();
 }
 
 std::string Trim(std::string value)
@@ -385,7 +400,7 @@ std::string SafeProfileName(std::string_view input)
   result.reserve(input.size());
   for (const unsigned char character : input)
   {
-    if (std::isalnum(character) || character == '-' || character == '_')
+    if (std::isalnum(character) || character == '-' || character == '_' || character >= 0x80)
       result += static_cast<char>(character);
     else if (result.empty() || result.back() != '_')
       result += '_';
@@ -591,6 +606,7 @@ public:
       m_read_only = errno != ENOENT;
       return false;
     }
+    std::setvbuf(file, nullptr, _IOFBF, 64 * 1024);
     char line[4096];
     while (std::fgets(line, sizeof(line), file))
     {
@@ -623,15 +639,10 @@ public:
     FILE* file = std::fopen(temporary.c_str(), "wb");
     if (!file)
       return false;
-    bool ok = std::fputs("# Dolphin NX SDL launcher\n", file) >= 0;
+    std::string text = "# Dolphin NX SDL launcher\n";
     for (const auto& [key, value] : m_values)
-    {
-      if (!ok || std::fprintf(file, "%s = %s\n", key.c_str(), value.c_str()) < 0)
-      {
-        ok = false;
-        break;
-      }
-    }
+      text += key + " = " + value + "\n";
+    bool ok = std::fwrite(text.data(), 1, text.size(), file) == text.size();
     if (std::fflush(file) != 0)
       ok = false;
     if (::fsync(::fileno(file)) != 0)
@@ -805,8 +816,7 @@ bool IsUsbStoragePath(const std::string& path)
 
 std::string UnavailableUsbSourcePath(std::string_view id, std::string_view relative)
 {
-  // A disconnected source must not keep its umsN: alias, which another drive may get meanwhile:
-  // this unique placeholder stands in until its volume is back.
+  // (another drive may get its umsN: alias meanwhile)
   std::string path = "usbsource:" + std::string(id);
   if (!relative.empty())
     path = JoinPath(path, relative);
@@ -837,70 +847,30 @@ bool IsGamePath(std::string_view path)
   return std::ranges::contains(extensions, extension);
 }
 
-// Publishes entries as readdir finds them and checks cancellation between entries (the generic
-// helper returns everything at the end). d_type saves a network stat per SMB entry; DT_UNKNOWN
-// falls back to stat.
-bool WalkGamePaths(std::string root, const std::atomic_bool& cancel,
+// Finds the game files in a folder and below it.
+void WalkGamePaths(std::string root, const std::atomic_bool& cancel,
                    const std::function<void(std::string)>& found)
 {
   root = NormalizePath(std::move(root));
-  struct stat root_info{};
-  if (::lstat(root.c_str(), &root_info) == 0 && !S_ISDIR(root_info.st_mode))
-  {
-    if (S_ISREG(root_info.st_mode) && IsGamePath(root))
-      found(std::move(root));
-    return true;
-  }
-
+  if (IsGamePath(root) && RegularFileExists(root))
+    return found(std::move(root));
   std::vector<std::string> pending{std::move(root)};
-  while (!pending.empty())
+  while (!pending.empty() && !cancel)
   {
-    if (cancel.load(std::memory_order_acquire))
-      return false;
-    std::string directory_path = std::move(pending.back());
+    const std::string folder = std::move(pending.back());
     pending.pop_back();
-    DIR* directory = ::opendir(directory_path.c_str());
-    if (!directory)
-      continue;
-    while (dirent* entry = ::readdir(directory))
+    std::vector<FolderEntry> entries;
+    ListFolder(folder, entries, &cancel);
+    for (const FolderEntry& entry : entries)
     {
-      if (cancel.load(std::memory_order_acquire))
-      {
-        ::closedir(directory);
-        return false;
-      }
-      if (std::strcmp(entry->d_name, ".") == 0 || std::strcmp(entry->d_name, "..") == 0)
-        continue;
-      std::string path = JoinPath(directory_path, entry->d_name);
-      bool is_directory = entry->d_type == DT_DIR;
-      bool is_file = entry->d_type == DT_REG;
-      if (entry->d_type == DT_UNKNOWN)
-      {
-        struct stat info{};
-        if (::lstat(path.c_str(), &info) != 0)
-          continue;
-        is_directory = S_ISDIR(info.st_mode);
-        is_file = S_ISREG(info.st_mode);
-      }
-      if (is_directory)
-        pending.emplace_back(std::move(path));
-      else if (is_file && IsGamePath(path))
-        found(std::move(path));
+      if (cancel)
+        return;
+      if (entry.folder)
+        pending.push_back(JoinPath(folder, entry.name));
+      else if (entry.file && IsGamePath(entry.name))
+        found(JoinPath(folder, entry.name));
     }
-    ::closedir(directory);
   }
-  return true;
-}
-
-bool IsFilesystemRoot(const std::string& input)
-{
-  const std::string path = NormalizePath(input);
-  if (path.empty() || path == "/")
-    return true;
-  const std::size_t colon = path.find(':');
-  if (colon == std::string::npos)
-    return false;
-  return std::ranges::all_of(path.substr(colon + 1), [](char value) { return value == '/'; });
 }
 
 bool ValidEntryName(std::string_view name)
@@ -993,13 +963,11 @@ struct Game
   std::shared_ptr<const UICommon::GameFile> metadata;
   std::string path;
   std::string title;
-  // Stable launcher identity: it never contains the path, so it survives a rename or a new umsN:
-  // alias.
+  // Doesn't contain the path, so it survives a rename or a new umsN: alias.
   std::string key;
   std::string legacy_key;
   std::string fingerprint;
-  // Content-insensitive: patched or repacked images of a game keep it, another title at the same
-  // path does not.
+  // The same for patched or repacked images of a game, but not for another title at its path.
   std::string base_identity;
   std::string canonical_path;
   std::string storage_id;
@@ -1014,8 +982,7 @@ struct Game
   bool has_game_config = false;
   bool installed_nand = false;
   bool allow_legacy_path_migration = true;
-  // True when GameFileCache rebuilt this entry (its source or dependencies changed): invalidates
-  // the artwork without hashing the image, which the fingerprint never does.
+  // GameFileCache had to read the file again: the artwork may no longer fit.
   bool metadata_refreshed = false;
   SDL_Texture* cover = nullptr;
   std::uint64_t cover_use = 0;
@@ -1059,14 +1026,11 @@ struct LibraryIdentityRecord
   std::string fingerprint;
   std::string base_identity;
   std::string canonical_path;
-  // Current path, case preserved (forwarders resolve it after a rename); canonical_path is the
-  // mount-independent key.
+  // With its case; canonical_path is the key, whatever the mount.
   std::string current_path;
-  // Earlier paths, only to find forwarders made before stable IDs (bounded, and never launched:
-  // they may hold old umsN: aliases).
+  // Earlier ones, only to find shortcuts made before stable IDs.
   std::vector<std::string> previous_paths;
-  // Another title replaced this record's path: kept for fingerprint recovery, never resolved by
-  // forwarders.
+  // Another title has this path now: kept to recover it, never resolved by shortcuts.
   bool retired = false;
 };
 
@@ -1074,8 +1038,7 @@ constexpr std::size_t MAX_PREVIOUS_LIBRARY_PATHS = 4;
 
 std::string LegacyBaseIdentityFromFingerprint(std::string_view fingerprint)
 {
-  // Older fingerprints were game-id:revision:disc:platform:size:sync-hash: their prefix migrates
-  // them, so a patched image stays the same game.
+  // (older ones are game-id:revision:disc:platform:size:sync-hash)
   std::size_t end = 0;
   for (int separator = 0; separator < 4; ++separator)
   {
@@ -1121,22 +1084,22 @@ struct LibraryScanState
   std::atomic_bool complete{false};
   std::mutex mutex;
   std::deque<Game> ready;
-  std::atomic<std::size_t> discovered{0};
-  std::atomic<std::size_t> processed{0};
-  bool full = true;
-  bool cache_changed = false;
   std::size_t unsorted_published = 0;
-  std::unordered_set<std::string> target_usb_ids;
+  // Set before the first game is ready: the settings files there are.
+  std::unordered_set<std::string> game_inis;
+  // Set before the scan is complete: the game folders on shares that weren't connected.
+  std::vector<std::string> offline_sources;
+  std::atomic_int installed_titles{-1};
 };
 
 struct CoverDecodeJob
 {
   std::string key;
-  std::string custom_path;
+  std::string path;
   bool background = false;
-  std::shared_ptr<const UICommon::GameFile> metadata;
+  int width = 0;  // at most
+  int height = 0;
   std::uint64_t request = 0;
-  std::uint64_t epoch = 0;
 };
 
 struct CoverDecodeResult
@@ -1144,25 +1107,14 @@ struct CoverDecodeResult
   std::string key;
   bool background = false;
   std::uint64_t request = 0;
-  std::uint64_t epoch = 0;
-  int width = 0;
-  int height = 0;
-  std::vector<Uint8> pixels;
+  std::unique_ptr<SDL_Surface, decltype(&SDL_FreeSurface)> picture{nullptr, SDL_FreeSurface};
 };
 
 struct SmbAutoMountState
 {
   std::atomic_bool cancel{false};
   std::atomic_bool complete{false};
-  std::mutex mutex;
-  std::deque<std::string> mounted_roots;
-};
-
-struct UsbInitializationState
-{
-  std::atomic_bool complete{false};
-  bool success = false;
-  std::string error;
+  std::atomic_bool tried{false};  // each share, at least once
 };
 
 struct Row
@@ -1182,6 +1134,8 @@ struct Row
   // A wide button below the list, with the value under it. Only the last row can be one.
   bool button = false;
   ui::Icon icon = ui::Icon::None;
+  // Makes the first row a card, a large switch with this text below its label.
+  std::string card_detail;
   // What A does, if it isn't clear from the value.
   std::string_view action;
 };
@@ -1240,8 +1194,8 @@ static constexpr SettingHelpEntry SETTING_HELP[] = {
 #ifdef __SWITCH2__
     {"CPU Boost", "Console clocks",
      "Keeps the console's CPU boost mode on for the whole game instead of only while it boots: "
-     "a higher CPU clock and a lower GPU clock. Turn it off for a game that is held back by the "
-     "GPU."},
+     "a higher CPU clock and a lower GPU clock. Turn it on for a game that is held back by the "
+     "CPU."},
 #endif
     {"CPU engine", "CPU emulation",
      "Selects how Dolphin executes PowerPC code. JIT ARM64 is the normal high-performance choice; "
@@ -1334,6 +1288,9 @@ static constexpr SettingHelpEntry SETTING_HELP[] = {
     {"Lossless.dll", "Required component",
      "Uses Lossless.dll from sdmc:/config/lsfg/ for Vulkan and " DEKO3D_DISPLAY_NAME
      " frame generation. MAKO Scaler and MAKO SMAA below work without Lossless.dll."},
+    {"Model", "Frame generation model",
+     "Chooses which of Lossless Scaling's models makes the extra frames. LSFG 4 needs the "
+     "Lossless.dll of Lossless Scaling 3.3 or later; with an older one, LSFG 3.1 runs."},
     {"Frame generation mode", "Frame generation scheduler",
      "Adaptive dynamically paces integer and fractional frames (e.g. PAL 25->60 Hz or variable "
      "framerates) to hit the target FPS and passes native-rate games through with zero overhead. "
@@ -1494,9 +1451,6 @@ static constexpr SettingHelpEntry SETTING_HELP[] = {
     {"DSP emulation", "Audio emulation",
      "Selects how Dolphin emulates the console DSP. HLE is faster; LLE is more accurate and can be "
      "required by unusual audio software."},
-    {"Audio latency", "Audio latency / stability",
-     "Sets the target audio latency. Lower values respond faster but are more likely to crackle "
-     "when emulation frame times fluctuate."},
     {"Audio buffer size", "Audio latency / stability",
      "Sets the number of samples buffered by Dolphin's audio mixer. Larger buffers tolerate stalls "
      "better but increase audible delay."},
@@ -1728,7 +1682,8 @@ static constexpr SettingHelpEntry SETTING_HELP[] = {
      "Enables SDL launcher navigation, confirmation and back sound effects."},
 #ifdef __SWITCH2__
     {"Joy-Con mouse", "Launcher input",
-     "Lets a Joy-Con set down on a surface move a cursor in the launcher (Switch 2). Turn it off to "
+     "Lets a Joy-Con set down on a surface move a cursor in the launcher (Switch 2). Turn it off "
+     "to "
      "keep the Joy-Con's shoulder buttons for the launcher only."},
 #endif
     {"SteamGridDB API key", "Artwork service",
@@ -1739,9 +1694,7 @@ static constexpr SettingHelpEntry SETTING_HELP[] = {
     {"Import cover from file", "Local artwork",
      "Imports a PNG, JPEG, WebP or BMP image from SD, USB or SMB storage and stores it as this "
      "game's custom cover."},
-    {"Remove custom cover", "Artwork management",
-     "Deletes this game's custom cover. Dolphin falls back to embedded game artwork when "
-     "available."},
+    {"Remove custom cover", "Artwork management", "Deletes this game's custom cover."},
 };
 
 SettingHelpInfo SettingHelpFor(std::string_view title, const Row& row)
@@ -1774,113 +1727,11 @@ SettingHelpInfo SettingHelpFor(std::string_view title, const Row& row)
   return {"Setting", "Changes this launcher option."};
 }
 
-std::string_view SettingScope(std::string_view title, std::string_view context)
-{
-  if (title.starts_with("Game ") || title == "Patches, cheats & Riivolution" ||
-      title == "Cover settings")
-    return "Per-game setting";
-  if (!context.empty() &&
-      (title.starts_with("GameCube controller ") || title.starts_with("Wii Remote ")))
-    return "Per-game setting";
-  return "Global setting";
-}
-
 struct InputBinding
 {
   std::string label;
   std::string key;
   std::string default_expression;
-};
-
-struct TransferState
-{
-  std::atomic<std::uint64_t> total{0};
-  std::atomic<std::uint64_t> done{0};
-  std::atomic<bool> cancelled{false};
-  std::atomic<bool> destination_created{false};
-  std::string current;
-  std::string error;
-  std::vector<unsigned char> buffer = std::vector<unsigned char>(256 * 1024);
-  std::mutex detail_mutex;
-};
-
-void SetTransferDetail(TransferState* state, const std::string& current,
-                       const std::string& error = {})
-{
-  if (!state)
-    return;
-  std::lock_guard lock(state->detail_mutex);
-  if (!current.empty())
-    state->current = current;
-  if (!error.empty())
-    state->error = error;
-}
-
-void UsbStatusWake(void*)
-{
-  SDL_Event wake{};
-  wake.type = SDL_USEREVENT;
-  wake.user.code = 0x55534248;  // USBH: USB hotplug state changed.
-  SDL_PushEvent(&wake);
-}
-
-std::string TransferError(TransferState* state)
-{
-  if (!state)
-    return {};
-  std::lock_guard lock(state->detail_mutex);
-  return state->error;
-}
-
-struct TextKey
-{
-  TTF_Font* font = nullptr;
-  Uint32 color = 0;
-  std::string text;
-  bool operator==(const TextKey&) const = default;
-};
-
-struct TextKeyHash
-{
-  std::size_t operator()(const TextKey& key) const
-  {
-    std::size_t hash = std::hash<std::string>{}(key.text);
-    hash ^= std::hash<TTF_Font*>{}(key.font) + 0x9e3779b9 + (hash << 6) + (hash >> 2);
-    hash ^= std::hash<Uint32>{}(key.color) + 0x9e3779b9 + (hash << 6) + (hash >> 2);
-    return hash;
-  }
-};
-
-struct TextTexture
-{
-  SDL_Texture* texture = nullptr;
-  float width = 0.0f;
-  float height = 0.0f;
-  std::size_t bytes = 0;
-  std::uint64_t use = 0;
-};
-
-struct MetricKey
-{
-  TTF_Font* font = nullptr;
-  std::string text;
-  bool operator==(const MetricKey&) const = default;
-};
-
-struct MetricKeyHash
-{
-  std::size_t operator()(const MetricKey& key) const
-  {
-    std::size_t hash = std::hash<std::string>{}(key.text);
-    hash ^= std::hash<TTF_Font*>{}(key.font) + 0x9e3779b9 + (hash << 6) + (hash >> 2);
-    return hash;
-  }
-};
-
-struct MetricEntry
-{
-  int width = 0;
-  std::uint64_t use = 0;
 };
 
 enum class TouchKind
@@ -2057,6 +1908,7 @@ public:
 private:
   bool Initialize(bool applet_installer = false);
   void Shutdown();
+  void ShowStartupFailure();
   bool ConfirmApplicationExit();
   void PrepareApplicationExit();
   void LoadDefaults();
@@ -2064,27 +1916,24 @@ private:
   void MarkStoreDirty();
   void FlushPendingSaves();
   bool LoadFonts();
-  void CloseFonts();
-  TTF_Font* FontAt(int size);
-  void ClearTextCaches();
   void ApplyAppearance();
   void LoadSourcesAndShares();
   void SaveSources();
   void SaveShares();
   void StartAutoMountShares();
   void StopAutoMountShares();
-  void PumpAutoMountShares();
+  void QueueReconnectedSources();
   void StartUsbInitialization();
   void StopUsbInitialization();
-  void PumpUsbInitialization();
-  bool RefreshConfiguredUsbSources();
+  void RefreshConfiguredUsbSources();
+  void RefreshUsbLibrary();
   void LoadLibraryIdentities();
   void SaveLibraryIdentities();
   std::string CanonicalLibraryPath(std::string_view path) const;
   bool LibraryIdentityPathExists(const LibraryIdentityRecord& record) const;
   std::string GameFingerprint(const UICommon::GameFile& metadata) const;
   std::string GameBaseIdentity(const UICommon::GameFile& metadata) const;
-  void AssignStableIdentity(Game* game);
+  bool AssignStableIdentity(Game* game);
   void MigrateLegacyGameState(Game* game);
   void LoadFavorites();
   void SaveFavorites();
@@ -2097,7 +1946,6 @@ private:
   void SortGames();
 
   void ConfigureLauncherScale();
-  int FontMetric(int pixels) const;
   void ClearBackground();
   void DrawWiiBackground(float time);
   void DrawClassicBackground();
@@ -2115,10 +1963,6 @@ private:
   {
     return std::string(m_localization.Translate(text));
   }
-  void DrawText(float x, float y, const char* text, int size, SDL_Color color);
-  int TextWidth(const char* text, int size);
-  int TextHeight(int size);
-  void RememberTextWidth(TTF_Font* font, const std::string& text, int width);
 
   SDL_FRect PagePanel() const;
   SDL_FRect ContentPanel() const;
@@ -2180,6 +2024,7 @@ private:
                   bool password = false, bool allow_empty = false, std::string_view subtext = {},
                   std::string_view guide = {});
 
+  void FollowOutputSize();
   bool BeginFrame();
   bool PollEvent(SDL_Event* event);
   void WaitForNextFrame(bool force_animation = false);
@@ -2207,9 +2052,8 @@ private:
   void CancelQueuedCoverDecodes();
   void QueueCoverDecode(Game* game, bool priority, bool background = false);
   void PumpCoverDecodeResults();
-  SDL_Texture* UploadCoverTexture(const CoverDecodeResult& result);
-  SDL_Texture* LoadScaledTexture(const std::string& path, int width, int height,
-                                 bool preserve_aspect = false);
+  SDL_Texture* TakeTexture(SDL_Surface* surface);
+  SDL_Texture* LoadFittedTexture(const std::string& path, float width, float height);
   void EnsureCover(Game* game, bool priority = false);
   void ReloadCover(Game* game);
   void ReloadBackground(Game* game);
@@ -2281,8 +2125,10 @@ private:
   void AchievementSettings();
   void NetworkSettings();
   void GameCubeNetworkSettings();
+#ifndef __SWITCH2__
   void CreateHomeShortcut(Game* game);
   bool ChooseForwarderIcon(Game* game, std::string* output_path);
+#endif
   ControllerTarget GetControllerTarget(bool wii, int port, bool per_game, Game* game, bool create);
   std::vector<InputBinding> GetControllerBindings(bool wii, std::string_view extension,
                                                   bool extension_only, bool triforce,
@@ -2303,11 +2149,12 @@ private:
   void GameSourcesScreen();
   void NetworkSharesScreen();
   bool EditSmbShare(Storage::SmbShare* share, bool creating);
-  bool MountShare(const Storage::SmbShare& share, std::string_view title);
+  bool MountShare(const Storage::SmbShare& share, std::string_view title = "Connecting SMB share");
   void FileManager();
   std::string FileBrowser(const std::string& start, bool select_folder, bool select_game,
                           bool manage, std::span<const std::string_view> extensions = {},
                           std::string_view selection_title = {});
+  void RemoveGame(Game* game);
   void PerGameMenu(Game* game, bool* launch, bool* rescan);
   void CoverSettings(Game* game);
   void ImportCoverFromFile(Game* game);
@@ -2315,14 +2162,12 @@ private:
   int ChooseCoverArtwork(const std::vector<CoverDownload::Artwork>& artwork,
                          std::string_view game_name, bool background = false);
 
-  bool DeleteTree(const std::string& path, const std::atomic_bool* cancel = nullptr);
-  bool MeasureTree(const std::string& path, TransferState* state);
-  bool CopyTree(const std::string& source, const std::string& destination, TransferState* state);
-  bool RenderTransfer(TransferState* state);
+  void RunTransfer(FileCopy* copy, const std::function<void()>& work);
   void RunBusyTask(std::string_view title, std::string_view detail,
                    const std::function<void()>& task, std::atomic_bool* cancel = nullptr,
-                   const std::atomic<float>* progress = nullptr);
-  bool ExecutePaste(const std::string& folder);
+                   const std::atomic<float>* progress = nullptr,
+                   const std::function<std::string()>& status = {});
+  void ExecutePaste(const std::string& folder);
   bool RenamePath(const std::string& path);
   void FileActions(const std::string& path);
   void ReplaceSavedPathPrefix(const std::string& old_path, const std::string& new_path);
@@ -2343,12 +2188,13 @@ private:
                       edits);
   void InvalidateGameSettingCache(const Game& game) const;
   void ClearGameSettings(Game& game);
+  std::string RendererName(const Game* game) const;
   std::string PerGameBoolLabel(const Game& game, std::string_view section, std::string_view key,
                                bool global, bool inverted = false) const;
-  void EditPerGameBool(Game& game, std::string_view title, std::string_view section,
-                       std::string_view key, bool global, int delta,
-                       std::string_view on_label = "On", std::string_view off_label = "Off",
-                       bool inverted = false);
+  bool GameBool(const Game& game, std::string_view section, std::string_view key,
+                bool global) const;
+  void TogglePerGameBool(const Game& game, std::string_view section, std::string_view key,
+                         bool global);
 
   Store m_store;
   Localization m_localization;
@@ -2377,11 +2223,12 @@ private:
   std::shared_ptr<LibraryScanState> m_library_scan;
   std::thread m_library_scan_thread;
   std::vector<std::string> m_pending_scan_sources;
+  std::vector<std::string> m_offline_sources;
   bool m_pending_nand_reconciliation = false;
   std::unordered_set<std::string> m_unavailable_usb_ids;
   std::shared_ptr<SmbAutoMountState> m_smb_auto_mount;
   std::thread m_smb_auto_mount_thread;
-  std::shared_ptr<UsbInitializationState> m_usb_initialization;
+  std::atomic_bool m_usb_starting{false};
   std::thread m_usb_initialization_thread;
   UICommon::GameFileCache m_game_cache;
   std::optional<LaunchRequest> m_pending_launch;
@@ -2391,9 +2238,6 @@ private:
   SDL_Window* m_window = nullptr;
   SDL_Renderer* m_renderer = nullptr;
   SDL_GameController* m_controller = nullptr;
-  // The system font, opened at the sizes the pages use.
-  PlFontData m_font_data{};
-  std::map<int, TTF_Font*> m_fonts;
   SDL_Texture* m_logo = nullptr;
   SDL_Texture* m_glow = nullptr;
   std::array<SDL_Texture*, 4> m_flags{};
@@ -2414,7 +2258,6 @@ private:
   int m_output_width = 1280;
   int m_output_height = 720;
   float m_ui_scale = 1.0f;
-  float m_font_scale = 1.0f;
   bool m_present_vsync = false;
 #ifdef __SWITCH2__
   std::thread m_mouse_thread;
@@ -2442,7 +2285,6 @@ private:
   std::thread m_cover_decode_thread;
   bool m_cover_decode_started = false;
   bool m_cover_decode_stop = false;
-  std::uint64_t m_cover_decode_epoch = 1;
   std::uint64_t m_cover_request_serial = 0;
   std::uint64_t m_usb_generation = 0;
   Uint32 m_usb_refresh_at = 0;
@@ -2452,19 +2294,14 @@ private:
   SettingsRail* m_rail = nullptr;
   // The category the settings were left in: the global ones, and a game's.
   std::array<int, 2> m_settings_category{};
-  // How many Wii titles are installed, or -1 if that isn't known.
+  // How many Wii titles are installed, or -1 until a scan has counted them.
   int m_installed_titles = -1;
   // The row that the next choice list drops down from.
   std::optional<SDL_FRect> m_dropdown_row;
   std::string m_toast;
   Uint32 m_toast_until = 0;
-  Uint32 m_next_frame_deadline = 0;
-  Uint32 m_frame_interval = 0;
+  Uint32 m_last_frame = 0;
   Uint32 m_interaction_animation_until = 0;
-  Updater::State m_scheduler_update_state = Updater::State::Idle;
-  std::uint64_t m_scheduler_update_downloaded = 0;
-  std::uint64_t m_scheduler_update_total = 0;
-  std::string m_scheduler_update_tag;
   std::deque<SDL_Event> m_waited_events;
   int m_navigation_held = 0;
   Uint32 m_navigation_since = 0;
@@ -2481,12 +2318,8 @@ private:
   std::string m_launcher_path;
   std::string m_update_notice_tag;
   Uint32 m_update_notice_until = 0;
-  std::unordered_map<TextKey, TextTexture, TextKeyHash> m_text_cache;
-  std::unordered_map<MetricKey, MetricEntry, MetricKeyHash> m_metric_cache;
   std::unordered_map<std::string, int> m_row_positions;
   mutable std::unordered_map<std::string, std::unique_ptr<Common::IniFile>> m_game_ini_cache;
-  std::size_t m_text_cache_bytes = 0;
-  std::uint64_t m_text_use = 0;
 
   SDL_Color m_background{0, 8, 16, 255};
 };
@@ -2534,75 +2367,17 @@ void Launcher::FlushPendingSaves()
   {
     if (m_store.Save(std::string(CONFIG_PATH)))
       m_store_dirty = false;
+    else
+      Toast("This could not be saved. Is the SD card full?");
   }
 }
 
-void Launcher::ClearTextCaches()
-{
-  for (auto& [key, value] : m_text_cache)
-    SDL_DestroyTexture(value.texture);
-  m_text_cache.clear();
-  m_metric_cache.clear();
-  m_text_cache_bytes = 0;
-  m_text_use = 0;
-}
-
-TTF_Font* Launcher::FontAt(int size)
-{
-  const auto [font, added] = m_fonts.try_emplace(size, nullptr);
-  if (added && m_font_data.address)
-  {
-    // Fonts are opened at output resolution; layout stays in 1280x720 space.
-    if (SDL_RWops* stream =
-            SDL_RWFromConstMem(m_font_data.address, static_cast<int>(m_font_data.size)))
-    {
-      font->second = TTF_OpenFontRW(stream, 1, static_cast<int>(std::lround(size * m_font_scale)));
-    }
-  }
-  return font->second;
-}
-
-void Launcher::CloseFonts()
-{
-  ClearTextCaches();
-  for (auto& [size, font] : m_fonts)
-  {
-    if (font)
-      TTF_CloseFont(font);
-  }
-  m_fonts.clear();
-}
-
+// The language's font, at the output's resolution.
 bool Launcher::LoadFonts()
 {
-  PlSharedFontType font_type = PlSharedFontType_Standard;
-  switch (m_localization.GetFontFamily())
-  {
-  case LauncherFontFamily::SimplifiedChinese:
-    font_type = PlSharedFontType_ChineseSimplified;
-    break;
-  case LauncherFontFamily::TraditionalChinese:
-    font_type = PlSharedFontType_ChineseTraditional;
-    break;
-  case LauncherFontFamily::Korean:
-    font_type = PlSharedFontType_KO;
-    break;
-  case LauncherFontFamily::Standard:
-    break;
-  }
-
-  PlFontData font_data{};
-  if (R_FAILED(plGetSharedFontByType(&font_data, font_type)) || !font_data.address ||
-      font_data.size == 0 || font_data.size > INT_MAX)
-  {
-    return false;
-  }
-
-  CloseFonts();
-  m_font_data = font_data;
-  m_font_scale = m_ui_scale;
-  ui::SetOutput(static_cast<float>(m_width), static_cast<float>(m_height), m_ui_scale);
-  return FontAt(20) != nullptr;
+  const std::string_view code = m_localization.GetResolvedCode();
+  const std::string_view script = code == "zh-CN" ? "zh-Hans" : code == "zh-TW" ? "zh-Hant" : code;
+  return ui::OpenFonts(m_renderer, script, m_ui_scale);
 }
 
 void Launcher::ConfigureLauncherScale()
@@ -2621,11 +2396,6 @@ void Launcher::ConfigureLauncherScale()
   SDL_RendererInfo renderer_info{};
   m_present_vsync = SDL_GetRendererInfo(m_renderer, &renderer_info) == 0 &&
                     (renderer_info.flags & SDL_RENDERER_PRESENTVSYNC) != 0;
-}
-
-int Launcher::FontMetric(int pixels) const
-{
-  return static_cast<int>(std::ceil(pixels / m_font_scale));
 }
 
 bool Launcher::Initialize(bool applet_installer)
@@ -2665,12 +2435,16 @@ bool Launcher::Initialize(bool applet_installer)
     return false;
   m_image_ready = true;
 
-  if (appletGetOperationMode() == AppletOperationMode_Console)
-  {
-    m_width = 1920;
-    m_height = 1080;
-  }
-  m_window = SDL_CreateWindow("Dolphin", 0, 0, m_width, m_height, SDL_WINDOW_FULLSCREEN);
+#ifdef __SWITCH2__
+  // (the Switch 2's handheld screen is 1080p as well)
+  m_window = SDL_CreateWindow("Dolphin", 0, 0, 1920, 1080, SDL_WINDOW_FULLSCREEN);
+#else
+  // Resizable: SDL then gives it the size for the TV or for the handheld screen when the console is
+  // docked or undocked.
+  const bool docked = appletGetOperationMode() == AppletOperationMode_Console;
+  m_window = SDL_CreateWindow("Dolphin", 0, 0, docked ? 1920 : 1280, docked ? 1080 : 720,
+                              SDL_WINDOW_RESIZABLE);
+#endif
   if (!m_window)
   {
     std::fprintf(stderr, "[Dolphin Switch] SDL window creation failed: %s\n", SDL_GetError());
@@ -2687,11 +2461,7 @@ bool Launcher::Initialize(bool applet_installer)
   // Must run before LoadFonts, which sizes fonts against m_ui_scale.
   SDL_GetRendererOutputSize(m_renderer, &m_output_width, &m_output_height);
   ConfigureLauncherScale();
-  ui::Init({.renderer = m_renderer,
-            .drawText = [this](float x, float y, const char* text, int size,
-                               SDL_Color color) { DrawText(x, y, text, size, color); },
-            .textWidth = [this](const char* text, int size) { return TextWidth(text, size); },
-            .textHeight = [this](int size) { return TextHeight(size); }});
+  ui::Init(m_renderer);
 
   const Result pl_result = plInitialize(PlServiceType_User);
   if (R_FAILED(pl_result))
@@ -2699,8 +2469,7 @@ bool Launcher::Initialize(bool applet_installer)
   m_font_service_ready = true;
   if (!LoadFonts())
   {
-    // A missing locale font must not stop the launcher; the translations follow the font that
-    // loaded, so Chinese never shows as empty boxes.
+    // Without its font a language would only show empty boxes.
     m_store.Set("Launcher/Language", "en");
     MarkStoreDirty();
     m_localization.SetLanguage("en");
@@ -2710,11 +2479,7 @@ bool Launcher::Initialize(bool applet_installer)
 
   InitializeUiTextures();
 
-  if (SDL_Surface* surface = IMG_Load("romfs:/Resources/dolphin_logo.png"))
-  {
-    m_logo = SDL_CreateTextureFromSurface(m_renderer, surface);
-    SDL_FreeSurface(surface);
-  }
+  m_logo = TakeTexture(ui::LoadPicture("romfs:/Resources/dolphin_logo.png"));
   for (int index = 0; index < SDL_NumJoysticks(); ++index)
   {
     if (SDL_IsGameController(index))
@@ -2737,7 +2502,10 @@ bool Launcher::Initialize(bool applet_installer)
     m_cover_download_ready = CoverDownload::Initialize();
   }
   if (!applet_installer)
-    Storage::SetUsbStatusCallback(UsbStatusWake);
+  {
+    Storage::SetUsbStatusCallback(WakeUi);
+    Updater::SetWakeCallback(WakeUi);
+  }
   return true;
 }
 
@@ -2779,7 +2547,7 @@ void Launcher::Shutdown()
   m_games.clear();
   m_game_cache.Clear(UICommon::GameFileCache::DeleteOnDisk::No);
 
-  CloseFonts();
+  ui::CloseFonts();
   if (m_font_service_ready)
     plExit();
   m_font_service_ready = false;
@@ -2842,10 +2610,9 @@ void Launcher::PrepareApplicationExit()
     m_smb_auto_mount->cancel.store(true, std::memory_order_release);
 
   Uint32 next_closing_frame = SDL_GetTicks() + 100;
-  while (
-      (m_library_scan && !m_library_scan->complete.load(std::memory_order_acquire)) ||
-      (m_usb_initialization && !m_usb_initialization->complete.load(std::memory_order_acquire)) ||
-      (m_smb_auto_mount && !m_smb_auto_mount->complete.load(std::memory_order_acquire)))
+  while ((m_library_scan && !m_library_scan->complete.load(std::memory_order_acquire)) ||
+         m_usb_starting ||
+         (m_smb_auto_mount && !m_smb_auto_mount->complete.load(std::memory_order_acquire)))
   {
     SDL_PumpEvents();
     const Uint32 now = SDL_GetTicks();
@@ -3173,99 +2940,6 @@ void Launcher::ClearBackground()
     DrawClassicBackground();
   else
     DrawWiiBackground(m_animations ? SDL_GetTicks() / 1000.0f : 0.0f);
-}
-
-int Launcher::TextHeight(int size)
-{
-  TTF_Font* const font = FontAt(size);
-  return font ? FontMetric(TTF_FontHeight(font)) : 0;
-}
-
-// The metric cache stores logical widths, so layout stays in layout space.
-void Launcher::RememberTextWidth(TTF_Font* font, const std::string& text, int width)
-{
-  MetricKey key{font, text};
-  if (const auto found = m_metric_cache.find(key); found != m_metric_cache.end())
-  {
-    found->second = {width, ++m_text_use};
-    return;
-  }
-  if (m_metric_cache.size() >= METRIC_CACHE_LIMIT)
-  {
-    m_metric_cache.erase(std::ranges::min_element(
-        m_metric_cache, {}, [](const auto& entry) { return entry.second.use; }));
-  }
-  m_metric_cache.emplace(std::move(key), MetricEntry{width, ++m_text_use});
-}
-
-int Launcher::TextWidth(const char* text, int size)
-{
-  TTF_Font* const font = FontAt(size);
-  if (!font || !text || !*text)
-    return 0;
-  const MetricKey key{font, text};
-  if (const auto found = m_metric_cache.find(key); found != m_metric_cache.end())
-  {
-    found->second.use = ++m_text_use;
-    return found->second.width;
-  }
-  int width = 0;
-  if (TTF_SizeUTF8(font, text, &width, nullptr) != 0)
-    return 0;
-  width = FontMetric(width);
-  RememberTextWidth(font, key.text, width);
-  return width;
-}
-
-void Launcher::DrawText(float x, float y, const char* text, int size, SDL_Color color)
-{
-  TTF_Font* const font = FontAt(size);
-  if (!font || !text || !*text)
-    return;
-  const Uint32 packed = color.r | (static_cast<Uint32>(color.g) << 8) |
-                        (static_cast<Uint32>(color.b) << 16) | (static_cast<Uint32>(color.a) << 24);
-  TextKey key{font, packed, text};
-  auto found = m_text_cache.find(key);
-  if (found != m_text_cache.end())
-  {
-    found->second.use = ++m_text_use;
-    const SDL_FRect destination{x, y, found->second.width, found->second.height};
-    SDL_RenderCopyF(m_renderer, found->second.texture, nullptr, &destination);
-    return;
-  }
-  SDL_Surface* surface = TTF_RenderUTF8_Blended(font, text, color);
-  if (!surface)
-    return;
-  SDL_Texture* texture = SDL_CreateTextureFromSurface(m_renderer, surface);
-  // The texture keeps the output resolution; the destination rectangle is in logical units.
-  const int pixel_width = surface->w;
-  const int pixel_height = surface->h;
-  const SDL_FRect destination{x, y, pixel_width / m_font_scale, pixel_height / m_font_scale};
-  SDL_FreeSurface(surface);
-  if (!texture)
-    return;
-  RememberTextWidth(font, key.text, FontMetric(pixel_width));
-  SDL_RenderCopyF(m_renderer, texture, nullptr, &destination);
-  const std::size_t bytes =
-      static_cast<std::size_t>(pixel_width) * static_cast<std::size_t>(pixel_height) * 4;
-  const std::size_t budget = TextCacheBudget(m_font_scale);
-  if (bytes > budget)
-  {
-    SDL_DestroyTexture(texture);
-    return;
-  }
-  while (!m_text_cache.empty() &&
-         (m_text_cache.size() >= TEXT_CACHE_LIMIT || m_text_cache_bytes > budget - bytes))
-  {
-    const auto victim = std::ranges::min_element(
-        m_text_cache, {}, [](const auto& entry) { return entry.second.use; });
-    SDL_DestroyTexture(victim->second.texture);
-    m_text_cache_bytes -= victim->second.bytes;
-    m_text_cache.erase(victim);
-  }
-  m_text_cache.emplace(std::move(key),
-                       TextTexture{texture, destination.w, destination.h, bytes, ++m_text_use});
-  m_text_cache_bytes += bytes;
 }
 
 // Where a page's content goes: below the header, beside the categories in the settings.
@@ -3857,10 +3531,44 @@ void Launcher::ShowInfoCard(std::string_view section, std::string_view title, st
   }
 }
 
+// Docking and undocking change the output's size.
+void Launcher::FollowOutputSize()
+{
+  int width = 0;
+  int height = 0;
+  SDL_GetWindowSize(m_window, &width, &height);
+  if (width == m_output_width && height == m_output_height)
+    return;
+  if (SDL_GetRendererOutputSize(m_renderer, &width, &height) != 0 || width < 1 || height < 1 ||
+      (width == m_output_width && height == m_output_height))
+  {
+    return;
+  }
+  m_output_width = width;
+  m_output_height = height;
+  ConfigureLauncherScale();
+  LoadFonts();
+  DestroyUiTextures();
+  InitializeUiTextures();
+  CancelQueuedCoverDecodes();
+  for (Game& game : m_games)
+  {
+    ReleaseGameArtwork(game);
+    game.cover_attempted = game.background_attempted = false;
+  }
+  m_footer_hits.clear();
+  m_touch = {};
+  m_interaction_animation_until = SDL_GetTicks() + 220;
+}
+
 bool Launcher::BeginFrame()
 {
-  if (!m_running || !appletMainLoop())
+  // (appletMainLoop tells only once that Dolphin has to close)
+  if (m_running && !appletMainLoop())
+    m_running = false;
+  if (!m_running)
     return false;
+  FollowOutputSize();
   PumpCoverDecodeResults();
   ui::BeginFrame();
   if (m_controller && !SDL_GameControllerGetAttached(m_controller))
@@ -3893,27 +3601,6 @@ bool Launcher::PollEvent(SDL_Event* event)
     if (event->type == SDL_QUIT)
     {
       m_running = false;
-      continue;
-    }
-    if (event->type == SDL_WINDOWEVENT && (event->window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
-                                           event->window.event == SDL_WINDOWEVENT_RESIZED))
-    {
-      // Docking changes the output size: rescale, reload fonts and rebuild textures.
-      int output_width = 0;
-      int output_height = 0;
-      SDL_GetRendererOutputSize(m_renderer, &output_width, &output_height);
-      if (output_width > 0 && output_height > 0 &&
-          (output_width != m_output_width || output_height != m_output_height))
-      {
-        m_output_width = output_width;
-        m_output_height = output_height;
-        ConfigureLauncherScale();
-        if (m_font_scale != m_ui_scale && LoadFonts())
-        {
-          DestroyUiTextures();
-          InitializeUiTextures();
-        }
-      }
       continue;
     }
     if (event->type == SDL_CONTROLLERDEVICEADDED)
@@ -4032,105 +3719,56 @@ bool Launcher::PollEvent(SDL_Event* event)
   return false;
 }
 
+// Whether something moves, besides the background.
 bool Launcher::FrameNeedsAnimation()
 {
   const Uint32 now = SDL_GetTicks();
   const bool fade_active = m_animations && m_screen_fx_start != 0 && now - m_screen_fx_start < 160;
   const bool interaction_active =
       m_interaction_animation_until != 0 && !SDL_TICKS_PASSED(now, m_interaction_animation_until);
-  return (m_animations && HasAnimatedBackground()) || fade_active || ui::Moving() ||
-         interaction_active || m_navigation_held != 0 || m_touch.active;
+  return fade_active || ui::Moving() || interaction_active || m_navigation_held != 0 ||
+         m_touch.active;
 }
 
+// Until the next frame is due. When nothing moves: until something happens.
 void Launcher::WaitForNextFrame(bool force_animation)
 {
-  constexpr Uint32 animated_interval = 16;
-  constexpr Uint32 lifecycle_poll_interval = 250;
-  const bool animate = force_animation || FrameNeedsAnimation();
-  if (animate && m_present_vsync)
+  while (m_running)
   {
-    // The vsynced present already paces the frame.
-    m_frame_interval = 0;
-    m_next_frame_deadline = 0;
-    return;
-  }
-  Uint32 now = SDL_GetTicks();
-
-  // A static screen draws nothing until an event or a timer: poll the applet and the workers here
-  // (they post SDL events; the generation checks cover a lost one).
-  if (!animate)
-  {
-    m_frame_interval = 0;
-    m_next_frame_deadline = 0;
-    for (;;)
+    const Uint32 now = SDL_GetTicks();
+    const bool moving = force_animation || FrameNeedsAnimation();
+    const bool background = m_animations && HasAnimatedBackground();
+    // (the present has waited for the display)
+    if (moving && m_present_vsync)
+      break;
+    // When only the background moves, 30 FPS are enough.
+    int timeout = moving     ? 16 :
+                  background ? std::max(1, 33 - static_cast<int>(now - m_last_frame)) :
+                               250;
+    bool due = false;
+    for (const Uint32 deadline : {m_usb_refresh_at, m_update_notice_until, m_toast_until})
     {
-      now = SDL_GetTicks();
-      int timeout = static_cast<int>(lifecycle_poll_interval);
-      const auto include_deadline = [&](Uint32 deadline) {
-        if (deadline == 0)
-          return false;
-        if (SDL_TICKS_PASSED(now, deadline))
-          return true;
+      if (deadline == 0)
+        continue;
+      if (!SDL_TICKS_PASSED(now, deadline))
         timeout = std::min(timeout, static_cast<int>(deadline - now));
-        return false;
-      };
-      if (include_deadline(m_usb_refresh_at) || include_deadline(m_update_notice_until) ||
-          include_deadline(m_toast_until))
-        return;
-
-      SDL_Event event{};
-      if (SDL_WaitEventTimeout(&event, timeout))
-      {
-        m_waited_events.push_back(event);
-        return;
-      }
-      if (!m_running || !appletMainLoop())
-      {
-        m_running = false;
-        return;
-      }
-      if (Storage::UsbStatusGeneration() != m_usb_generation)
-        return;
-
-      const Updater::Snapshot update = Updater::GetSnapshot();
-      if (update.state != m_scheduler_update_state ||
-          update.downloaded != m_scheduler_update_downloaded ||
-          update.total != m_scheduler_update_total || update.release.tag != m_scheduler_update_tag)
-      {
-        m_scheduler_update_state = update.state;
-        m_scheduler_update_downloaded = update.downloaded;
-        m_scheduler_update_total = update.total;
-        m_scheduler_update_tag = update.release.tag;
-        return;
-      }
+      else if (!SDL_TICKS_PASSED(m_last_frame, deadline))
+        due = true;
     }
-  }
-
-  const Uint32 interval = animated_interval;
-  if (m_frame_interval != interval || m_next_frame_deadline == 0)
-  {
-    m_frame_interval = interval;
-    m_next_frame_deadline = now + interval;
-  }
-  if (!SDL_TICKS_PASSED(now, m_next_frame_deadline))
-  {
+    if (due)
+      break;
     SDL_Event event{};
-    const int timeout = static_cast<int>(m_next_frame_deadline - now);
     if (SDL_WaitEventTimeout(&event, timeout))
     {
-      // Waiting must not consume the input (or a worker wake-up) before the screen loop sees it.
       m_waited_events.push_back(event);
-      m_next_frame_deadline = 0;
-      return;
+      break;
     }
-    now = SDL_GetTicks();
-    if (!SDL_TICKS_PASSED(now, m_next_frame_deadline))
-      return;
+    if (moving || background)
+      break;
+    if (!appletMainLoop())
+      m_running = false;
   }
-
-  const Uint32 following_deadline = m_next_frame_deadline + interval;
-  m_next_frame_deadline =
-      SDL_TICKS_PASSED(now, following_deadline) ? now + interval : following_deadline;
+  m_last_frame = SDL_GetTicks();
 }
 
 TouchKind Launcher::FeedTouch(const SDL_Event& event, int* x, int* y)
@@ -4287,8 +3925,11 @@ bool Launcher::PromptText(std::string_view header, std::string_view initial, std
     swkbdConfigSetSubText(&keyboard, subtext_owned.c_str());
   if (!guide.empty())
     swkbdConfigSetGuideText(&keyboard, guide_owned.c_str());
-  std::array<char, 1024> buffer{};
-  swkbdConfigSetStringLenMax(&keyboard, buffer.size() - 1);
+  // (a character takes up to three bytes, and swkbdShow ends the text behind a buffer it doesn't
+  // fit in)
+  constexpr u32 LONGEST = 1023;
+  std::vector<char> buffer(LONGEST * 3 + 1);
+  swkbdConfigSetStringLenMax(&keyboard, LONGEST);
   const Result result = swkbdShow(&keyboard, buffer.data(), buffer.size());
   swkbdClose(&keyboard);
   if (R_FAILED(result) || (!allow_empty && buffer[0] == '\0'))
@@ -4372,27 +4013,24 @@ void Launcher::StartAutoMountShares()
     return;
   auto state = std::make_shared<SmbAutoMountState>();
   m_smb_auto_mount = state;
-  m_smb_auto_mount_thread = std::thread([state, shares = std::move(shares)] {
-    for (const Storage::SmbShare& share : shares)
+  m_smb_auto_mount_thread = std::thread([state, shares = std::move(shares)]() mutable {
+    // The Wi-Fi or the server may still be waking up: a share that can't be reached is tried again.
+    for (int pause = 5; !shares.empty() && !state->cancel; pause = std::min(pause * 2, 60))
     {
-      if (state->cancel.load(std::memory_order_acquire))
-        break;
-      std::string error;
-      if (Storage::MountSmb(share, &error, &state->cancel))
-      {
-        std::lock_guard lock(state->mutex);
-        state->mounted_roots.push_back(Storage::SmbRootPath(share.id));
-      }
-      SDL_Event wake{};
-      wake.type = SDL_USEREVENT;
-      wake.user.code = 0x534d424d;  // SMBM: SMB mount state changed.
-      SDL_PushEvent(&wake);
+      std::erase_if(shares, [&](const Storage::SmbShare& share) {
+        bool refused = false;
+        const bool done = !state->cancel &&
+                          (Storage::MountSmb(share, nullptr, &state->cancel, &refused) || refused);
+        WakeUi();
+        return done;
+      });
+      state->tried = true;
+      WakeUi();
+      for (int wait = 0; wait < pause * 10 && !shares.empty() && !state->cancel; ++wait)
+        svcSleepThread(100'000'000);
     }
-    state->complete.store(true, std::memory_order_release);
-    SDL_Event wake{};
-    wake.type = SDL_USEREVENT;
-    wake.user.code = 0x534d424d;
-    SDL_PushEvent(&wake);
+    state->complete = true;
+    WakeUi();
   });
 }
 
@@ -4405,52 +4043,29 @@ void Launcher::StopAutoMountShares()
   m_smb_auto_mount.reset();
 }
 
-void Launcher::PumpAutoMountShares()
+// Game folders on a share that wasn't connected when they were scanned.
+void Launcher::QueueReconnectedSources()
 {
-  const std::shared_ptr<SmbAutoMountState> state = m_smb_auto_mount;
-  if (!state)
-    return;
-  std::deque<std::string> roots;
-  {
-    std::lock_guard lock(state->mutex);
-    roots.swap(state->mounted_roots);
-  }
-  for (const std::string& root : roots)
-  {
-    for (const std::string& source : m_sources)
-    {
-      if (PathAtOrBelow(source, root))
-        m_pending_scan_sources.push_back(source);
-    }
-  }
-  if (!roots.empty())
-  {
-    std::ranges::sort(m_pending_scan_sources);
-    m_pending_scan_sources.erase(
-        std::unique(m_pending_scan_sources.begin(), m_pending_scan_sources.end()),
-        m_pending_scan_sources.end());
-  }
-  if (state->complete.load(std::memory_order_acquire))
-  {
-    if (m_smb_auto_mount_thread.joinable())
-      m_smb_auto_mount_thread.join();
-    m_smb_auto_mount.reset();
-  }
+  std::erase_if(m_offline_sources, [&](const std::string& source) {
+    const auto share = std::ranges::find_if(m_shares, [&](const Storage::SmbShare& candidate) {
+      return PathAtOrBelow(source, Storage::SmbRootPath(candidate.id));
+    });
+    if (share != m_shares.end() && !Storage::IsSmbMounted(share->id))
+      return false;
+    if (share != m_shares.end())
+      m_pending_scan_sources.push_back(source);
+    return true;
+  });
 }
 
 void Launcher::StartUsbInitialization()
 {
-  if (m_usb_initialization || m_usb_initialization_thread.joinable())
-    return;
-  auto state = std::make_shared<UsbInitializationState>();
-  m_usb_initialization = state;
-  m_usb_initialization_thread = std::thread([state] {
-    state->success = Storage::InitializeUsb(&state->error);
-    state->complete.store(true, std::memory_order_release);
-    SDL_Event wake{};
-    wake.type = SDL_USEREVENT;
-    wake.user.code = 0x55534249;  // USBI: asynchronous USB initialization completed.
-    SDL_PushEvent(&wake);
+  m_usb_starting = true;
+  m_usb_initialization_thread = std::thread([this] {
+    // (without usb:hs there are just no USB drives)
+    Storage::InitializeUsb();
+    m_usb_starting = false;
+    WakeUi();
   });
 }
 
@@ -4458,18 +4073,6 @@ void Launcher::StopUsbInitialization()
 {
   if (m_usb_initialization_thread.joinable())
     m_usb_initialization_thread.join();
-  m_usb_initialization.reset();
-}
-
-void Launcher::PumpUsbInitialization()
-{
-  const std::shared_ptr<UsbInitializationState> state = m_usb_initialization;
-  if (!state || !state->complete.load(std::memory_order_acquire))
-    return;
-  if (m_usb_initialization_thread.joinable())
-    m_usb_initialization_thread.join();
-  // USB is optional: without usb:hs the launcher starts with no USB roots and no error.
-  m_usb_initialization.reset();
 }
 
 void Launcher::SaveSources()
@@ -4504,8 +4107,8 @@ void Launcher::SaveSources()
                                      "usb:" + Lower(binding.first) + "/" + Lower(binding.second);
     if (path.empty() || !identities.insert(identity).second || normalized_sources.size() >= 16)
       continue;
-    // The map is keyed by path: a source whose alias another record holds for now keeps its
-    // placeholder instead of overwriting either.
+    // (the map is keyed by path: a source whose alias another one has for now keeps its
+    // placeholder)
     if (!binding.first.empty() && std::ranges::any_of(normalized_sources, [&](const auto& saved) {
           return Lower(saved) == Lower(path);
         }))
@@ -4651,17 +4254,16 @@ void Launcher::EnsureSourceMountedAtStartup(const std::string& path)
   }
 }
 
-bool Launcher::RefreshConfiguredUsbSources()
+void Launcher::RefreshConfiguredUsbSources()
 {
   if (m_usb_source_bindings.empty() && !std::ranges::any_of(m_sources, IsUsbStoragePath))
-    return false;
+    return;
   m_usb_locations = Storage::ListUsbLocations();
   const auto previous_bindings = m_usb_source_bindings;
   std::vector<std::pair<std::string, std::string>> stable_bindings(m_sources.size());
   bool changed = false;
 
-  // First take every source's identity, then change the paths: when two drives swap aliases,
-  // updating the path-keyed map in one pass would overwrite B's ums0 with A's before B is read.
+  // First every source's identity, then the paths: two drives may have swapped their aliases.
   for (std::size_t index = 0; index < m_sources.size(); ++index)
   {
     const std::string path = NormalizePath(m_sources[index]);
@@ -4715,8 +4317,7 @@ bool Launcher::RefreshConfiguredUsbSources()
     }
   }
 
-  // Then resolve every identity against the same USB snapshot and swap in the new sources and map;
-  // a duplicate alias gets a placeholder, so both records survive.
+  // (a second source at a path that is taken gets a placeholder)
   std::vector<std::string> refreshed_sources;
   refreshed_sources.reserve(m_sources.size());
   std::unordered_map<std::string, std::pair<std::string, std::string>> refreshed_bindings;
@@ -4753,11 +4354,7 @@ bool Launcher::RefreshConfiguredUsbSources()
   m_sources = std::move(refreshed_sources);
   m_usb_source_bindings = std::move(refreshed_bindings);
   if (changed)
-  {
     SaveSources();
-    FlushPendingSaves();
-  }
-  return changed;
 }
 
 void Launcher::LoadLibraryIdentities()
@@ -4911,8 +4508,7 @@ std::string Launcher::GameFingerprint(const UICommon::GameFile& metadata) const
 
 std::string Launcher::GameBaseIdentity(const UICommon::GameFile& metadata) const
 {
-  // The title ID tells WADs apart, platform/disc/revision the discs and revisions. Nothing a patch
-  // changes (name, size, time, content hash), as with BetterWW.
+  // Nothing that a patch changes: name, size, time, content.
   if (metadata.GetGameID().empty() && metadata.GetTitleID() == 0)
     return "v2-anonymous:" + Hex64(HashPath(GameFingerprint(metadata)));
   return "v2:" + metadata.GetGameID() + ":" + Hex64(metadata.GetTitleID()) + ":" +
@@ -4920,25 +4516,16 @@ std::string Launcher::GameBaseIdentity(const UICommon::GameFile& metadata) const
          std::to_string(metadata.GetDiscNumber()) + ":" + std::to_string(metadata.GetRevision());
 }
 
-void Launcher::AssignStableIdentity(Game* game)
+// True for a game that had no record yet.
+bool Launcher::AssignStableIdentity(Game* game)
 {
-  if (!game || game->installed_nand)
-    return;
-  if (game->canonical_path.empty())
-    game->canonical_path = CanonicalLibraryPath(game->path);
-  if (game->fingerprint.empty())
-    game->fingerprint = GameFingerprint(*game->metadata);
-  if (game->base_identity.empty())
-    game->base_identity = GameBaseIdentity(*game->metadata);
-
   const std::string legacy_base = LegacyBaseIdentityFromFingerprint(game->fingerprint);
   const auto base_compatible = [&](const LibraryIdentityRecord& record) {
     if (!record.base_identity.empty())
       return record.base_identity == game->base_identity;
     if (game->base_identity.starts_with("v2-anonymous:"))
       return record.fingerprint == game->fingerprint;
-    // Records from 1.0.3 and earlier did not persist BaseIdentity. Their fingerprint contains the
-    // same platform/disc/revision tuple, so migrate it once and never accept path alone.
+    // Records of 1.0.3 and earlier have no BaseIdentity, but their fingerprint starts with it.
     const std::string record_legacy = LegacyBaseIdentityFromFingerprint(record.fingerprint);
     return !legacy_base.empty() && record_legacy == legacy_base;
   };
@@ -4955,9 +4542,8 @@ void Launcher::AssignStableIdentity(Game* game)
       match = &record;
       break;
     }
-    // Another title now has this path: it gets none of the record's settings, controls, artwork or
-    // forwarders. The record stays for recovery but is retired, so its forwarder cannot boot the
-    // new title.
+    // Another title has this path now, and gets nothing of the record's. That stays for recovery,
+    // but its shortcut no longer starts.
     game->allow_legacy_path_migration = false;
     RememberPreviousLibraryPath(&record, record.current_path);
     record.current_path.clear();
@@ -4978,9 +4564,8 @@ void Launcher::AssignStableIdentity(Game* game)
           LibraryIdentityScope(record.canonical_path) != game_scope || !fingerprint_compatible ||
           !base_compatible(record))
         continue;
-      // Live records are reserved without filesystem access; only a fingerprint rename candidate
-      // needs a stat (not one network stat per game at every launch), and identical copies cannot
-      // take each other's IDs.
+      // Records of games that are still there are reserved: an identical copy must not take their
+      // IDs. Only here, for a file that was renamed, is one asked for on the disk.
       if (m_reserved_library_ids.contains(record.id))
       {
         if (LibraryIdentityPathExists(record))
@@ -4991,7 +4576,8 @@ void Launcher::AssignStableIdentity(Game* game)
       break;
     }
   }
-  if (!match)
+  const bool created = !match;
+  if (created)
   {
     std::string id = StableIdStem(game->game_id, game->fingerprint);
     const std::string stem = id;
@@ -5048,12 +4634,12 @@ void Launcher::AssignStableIdentity(Game* game)
     game->storage_id = game->canonical_path.substr(0, game->canonical_path.find('/'));
   else
     game->storage_id = DeviceName(game->path);
+  return created;
 }
 
 void Launcher::MigrateLegacyGameState(Game* game)
 {
-  if (!game || !game->allow_legacy_path_migration || game->legacy_key.empty() ||
-      game->legacy_key == game->key)
+  if (!game->allow_legacy_path_migration || game->legacy_key == game->key)
     return;
   const auto migrate_store_value = [&](std::string_view group) {
     const std::string old_key = std::string(group) + "/" + game->legacy_key;
@@ -5165,12 +4751,14 @@ void Launcher::StartGameScan(std::vector<std::string> sources, bool replace)
     m_visible_games.clear();
     m_cover_use = 0;
     m_claimed_library_ids.clear();
+    m_unavailable_usb_ids.clear();
+    m_pending_scan_sources.clear();
+    m_offline_sources.clear();
   }
   else
   {
     m_claimed_library_ids.clear();
-    // The refreshed roots' records stay available for their entries; every other live game is
-    // claimed first, so an identical file from a partial scan cannot take its ID.
+    // The other games are claimed first: an identical file must not take their IDs.
     std::erase_if(m_games, [&](Game& game) {
       if (game.installed_nand)
         return false;
@@ -5193,21 +4781,12 @@ void Launcher::StartGameScan(std::vector<std::string> sources, bool replace)
   }
 
   auto state = std::make_shared<LibraryScanState>();
-  state->full = replace;
-  if (!replace)
+  for (const std::string& source : sources)
   {
-    for (const std::string& source : sources)
-    {
-      const auto binding = m_usb_source_bindings.find(Lower(NormalizePath(source)));
-      if (binding != m_usb_source_bindings.end())
-        state->target_usb_ids.insert(binding->second.first);
-    }
-    for (const std::string& id : state->target_usb_ids)
-    {
-      if (std::ranges::any_of(m_usb_locations,
-                              [&](const Storage::Location& location) { return location.id == id; }))
-        m_unavailable_usb_ids.erase(id);
-    }
+    const auto binding = m_usb_source_bindings.find(Lower(NormalizePath(source)));
+    if (binding != m_usb_source_bindings.end() &&
+        std::ranges::contains(m_usb_locations, binding->second.first, &Storage::Location::id))
+      m_unavailable_usb_ids.erase(binding->second.first);
   }
   std::vector<std::pair<std::string, std::string>> usb_roots;
   for (const Storage::Location& location : m_usb_locations)
@@ -5248,7 +4827,7 @@ void Launcher::StartGameScan(std::vector<std::string> sources, bool replace)
   m_library_refresh_requested = false;
   const bool show_wii_menu = m_store.GetBool("Library/ShowWiiMenu", true);
   m_library_scan_thread = std::thread(
-      [this, state, sources = std::move(sources), usb_roots = std::move(usb_roots),
+      [this, state, replace, sources = std::move(sources), usb_roots = std::move(usb_roots),
        smb_roots = std::move(smb_roots), known_fingerprints = std::move(known_fingerprints),
        unaffected_wad_titles = std::move(unaffected_wad_titles),
        priority_paths = std::move(priority_paths), first_page_size, show_wii_menu] {
@@ -5274,24 +4853,39 @@ void Launcher::StartGameScan(std::vector<std::string> sources, bool replace)
           }
           return Lower(path);
         };
-        if (state->full)
+        for (const char* folder : {"", "Entries/"})
+        {
+          const std::string path = File::GetUserPath(D_GAMESETTINGS_IDX) + folder;
+          std::vector<FolderEntry> files;
+          ListFolder(path, files);
+          for (const FolderEntry& file : files)
+          {
+            if (file.file)
+              state->game_inis.insert(Lower(path + file.name));
+          }
+        }
+        if (replace)
         {
           m_game_cache.Clear(UICommon::GameFileCache::DeleteOnDisk::No);
           m_game_cache.Load();
         }
 
         std::unordered_set<std::uint64_t> source_wad_titles = std::move(unaffected_wad_titles);
-        std::vector<std::string> all_paths;
+        std::vector<std::string> game_paths;
         std::unordered_set<std::string> seen_paths;
+        bool save_cache = false;
+        std::size_t processed = 0;
         const auto process_path = [&](const std::string& path) {
-          if (state->cancel.load(std::memory_order_acquire) || DiscIO::ShouldHideFromGameList(path))
+          if (state->cancel || DiscIO::ShouldHideFromGameList(path) ||
+              !seen_paths.insert(Lower(NormalizePath(path))).second)
             return;
           bool cache_changed = false;
           std::shared_ptr<const UICommon::GameFile> metadata =
               m_game_cache.AddOrGet(path, &cache_changed, false);
-          state->cache_changed |= cache_changed;
+          save_cache |= cache_changed;
           if (!metadata || !metadata->IsValid())
             return;
+          game_paths.push_back(path);
 
           Game game;
           game.metadata = metadata;
@@ -5354,63 +4948,50 @@ void Launcher::StartGameScan(std::vector<std::string> sources, bool replace)
             std::lock_guard lock(state->mutex);
             state->ready.emplace_back(std::move(game));
           }
-          const std::size_t processed =
-              state->processed.fetch_add(1, std::memory_order_acq_rel) + 1;
-          // Wake at once for the first game and the first full page, then coalesce (sorting the
-          // list for each file is costly in a large library).
-          if (processed <= first_page_size || processed % 32 == 0)
-          {
-            SDL_Event wake{};
-            wake.type = SDL_USEREVENT;
-            wake.user.code = 0x444c5343;  // DLSC: Dolphin library scan changed.
-            SDL_PushEvent(&wake);
-          }
+          // Wake at once for the games of the first page, then coalesce.
+          if (++processed <= first_page_size || processed % 32 == 0)
+            WakeUi();
         };
 
         for (const std::string& path : priority_paths)
         {
-          if (state->cancel.load(std::memory_order_acquire))
-            break;
-          const std::string normalized = Lower(NormalizePath(path));
-          if (normalized.empty() || !seen_paths.insert(normalized).second ||
-              DiscIO::ShouldHideFromGameList(path))
-          {
-            continue;
-          }
-          all_paths.emplace_back(path);
-          state->discovered.store(all_paths.size(), std::memory_order_release);
-          process_path(path);
+          if (FindDevice(path.c_str()) >= 0)
+            process_path(path);
         }
-
-        // One source at a time, so a slow SMB share does not hold back SD and USB games; all_paths
-        // is kept for the final prune.
+        // One source at a time, so a slow SMB share does not hold back SD and USB games.
         for (const std::string& source : sources)
         {
-          if (state->cancel.load(std::memory_order_acquire))
-            break;
-          WalkGamePaths(source, state->cancel, [&](std::string path) {
-            if (DiscIO::ShouldHideFromGameList(path))
-              return;
-            if (!seen_paths.insert(Lower(NormalizePath(path))).second)
-              return;
-            all_paths.emplace_back(path);
-            state->discovered.store(all_paths.size(), std::memory_order_release);
-            process_path(path);
-          });
+          WalkGamePaths(source, state->cancel, process_path);
+          const auto share = std::ranges::find_if(
+              smb_roots, [&](const auto& entry) { return PathAtOrBelow(source, entry.second); });
+          if (share != smb_roots.end() && !Storage::IsSmbMounted(share->first))
+            state->offline_sources.push_back(source);
         }
 
-        if (state->full && !state->cancel.load(std::memory_order_acquire))
+        if (replace && !state->cancel)
         {
-          // AddOrGet refreshed every file found: this pass only prunes stale paths, without a
-          // second stat of each game.
-          state->cache_changed |= m_game_cache.Update(all_paths, {}, {}, state->cancel, false);
+          // What the cache knows of games on a drive or share that isn't connected stays.
+          const bool drive_missing = std::ranges::any_of(
+              sources, [](const std::string& source) { return source.starts_with("usbsource:"); });
+          m_game_cache.ForEach([&](const std::shared_ptr<const UICommon::GameFile>& file) {
+            const std::string& path = file->GetFilePath();
+            if ((drive_missing && IsUsbStoragePath(path) && FindDevice(path.c_str()) < 0) ||
+                std::ranges::any_of(state->offline_sources, [&](const std::string& source) {
+                  return PathAtOrBelow(path, source);
+                }))
+              game_paths.push_back(path);
+          });
+          // Only drops the rest: AddOrGet has refreshed every file found.
+          save_cache |= m_game_cache.Update(game_paths, {}, {}, state->cancel, false);
         }
-        if (state->cache_changed && !state->cancel.load(std::memory_order_acquire))
+        if (save_cache)
           m_game_cache.Save();
 
-        if (!state->cancel.load(std::memory_order_acquire))
+        if (!state->cancel)
         {
-          for (const Tools::InstalledTitle& title : Tools::ListInstalledWiiTitles())
+          const std::vector<Tools::InstalledTitle> titles = Tools::ListInstalledWiiTitles();
+          state->installed_titles = static_cast<int>(titles.size());
+          for (const Tools::InstalledTitle& title : titles)
           {
             if (state->cancel.load(std::memory_order_acquire))
               break;
@@ -5442,10 +5023,7 @@ void Launcher::StartGameScan(std::vector<std::string> sources, bool replace)
           }
         }
         state->complete.store(true, std::memory_order_release);
-        SDL_Event wake{};
-        wake.type = SDL_USEREVENT;
-        wake.user.code = 0x444c5343;
-        SDL_PushEvent(&wake);
+        WakeUi();
       });
 }
 
@@ -5456,9 +5034,7 @@ void Launcher::StopGameScan()
   if (m_library_scan_thread.joinable())
     m_library_scan_thread.join();
   m_library_scan.reset();
-  // IDs are assigned as results reach the UI, and a scan can be cancelled (a launch, a storage
-  // edit, exit): save the published records, so settings and shortcuts never name an identity that
-  // only existed in memory.
+  // Also what a cancelled scan has assigned: settings and shortcuts may already name it.
   if (m_library_identities_dirty)
   {
     SaveLibraryIdentities();
@@ -5471,36 +5047,29 @@ void Launcher::PumpGameScan()
   const std::shared_ptr<LibraryScanState> state = m_library_scan;
   if (!state)
     return;
-  std::deque<Game> ready;
+  const bool complete = state->complete;  // (before the queue is looked at)
+  // At most 4 ms per frame, so that input and drawing stay smooth.
+  const Uint32 start = SDL_GetTicks();
+  std::size_t published = 0;
+  bool drained = false;
+  while (SDL_GetTicks() - start < 4)
   {
-    std::lock_guard lock(state->mutex);
-    // Bounded per frame, so inserting metadata cannot take a whole frame; first-page results wake
-    // the UI, which fills that page as they come.
-    constexpr std::size_t batch_limit = 2;
-    const std::size_t count = std::min(state->ready.size(), batch_limit);
-    for (std::size_t index = 0; index < count; ++index)
+    Game game;
     {
-      ready.emplace_back(std::move(state->ready.front()));
+      std::lock_guard lock(state->mutex);
+      drained = state->ready.empty();
+      if (drained)
+        break;
+      game = std::move(state->ready.front());
       state->ready.pop_front();
     }
-  }
-  std::size_t published = 0;
-  for (Game& game : ready)
-  {
-    if (game.canonical_path.empty())
-      game.canonical_path = CanonicalLibraryPath(game.path);
-    if (game.canonical_path.starts_with("usb:"))
-    {
-      const std::size_t slash = game.canonical_path.find('/');
-      const std::string usb_id =
-          game.canonical_path.substr(4, slash == std::string::npos ? std::string::npos : slash - 4);
-      if (m_unavailable_usb_ids.contains(usb_id))
-        continue;
-    }
+    if (game.canonical_path.starts_with("usb:") &&
+        m_unavailable_usb_ids.contains(
+            game.canonical_path.substr(4, game.canonical_path.find('/') - 4)))
+      continue;
     if (!game.installed_nand)
     {
-      if (game.metadata && game.metadata->GetPlatform() == DiscIO::Platform::WiiWAD &&
-          game.title_id != 0)
+      if (game.metadata->GetPlatform() == DiscIO::Platform::WiiWAD && game.title_id != 0)
       {
         std::erase_if(m_games, [&](Game& existing) {
           if (!existing.installed_nand || existing.title_id != game.title_id)
@@ -5509,89 +5078,135 @@ void Launcher::PumpGameScan()
           return true;
         });
       }
-      AssignStableIdentity(&game);
-      MigrateLegacyGameState(&game);
-      game.config_override_path = EntryGameIniPath(game);
+      if (AssignStableIdentity(&game))
+      {
+        MigrateLegacyGameState(&game);
+        game.config_override_path = EntryGameIniPath(game);
+        game.has_game_config = RegularFileExists(game.config_override_path);
+      }
+      else
+      {
+        game.config_override_path = EntryGameIniPath(game);
+        game.has_game_config = state->game_inis.contains(Lower(game.config_override_path));
+      }
+    }
+    else
+    {
+      game.has_game_config = state->game_inis.contains(Lower(GameIniPath(game)));
     }
     const std::string alias = m_store.Get("Alias/" + game.key);
     if (!alias.empty())
-    {
       game.title = alias;
-    }
     game.played = m_store.GetInt("Recent/" + game.key, 0);
-    game.has_game_config = RegularFileExists(GameIniPath(game));
 
+    ++published;
     const auto existing = std::ranges::find(m_games, game.key, &Game::key);
     if (existing == m_games.end())
     {
       m_games.emplace_back(std::move(game));
-      ++published;
+      continue;
+    }
+    if (game.metadata_refreshed || (!game.fingerprint.empty() && !existing->fingerprint.empty() &&
+                                    game.fingerprint != existing->fingerprint))
+    {
+      ReleaseGameArtwork(*existing);
     }
     else
     {
-      const bool metadata_changed =
-          game.metadata_refreshed || (!game.fingerprint.empty() && !existing->fingerprint.empty() &&
-                                      game.fingerprint != existing->fingerprint);
-      if (metadata_changed)
-      {
-        ReleaseGameArtwork(*existing);
-      }
-      else
-      {
-        game.cover = existing->cover;
-        game.cover_use = existing->cover_use;
-        game.cover_request = existing->cover_request;
-        game.cover_loaded_at = existing->cover_loaded_at;
-        game.cover_attempted = existing->cover_attempted;
-        game.cover_queued = existing->cover_queued;
-        game.background = existing->background;
-        game.background_use = existing->background_use;
-        game.background_request = existing->background_request;
-        game.background_attempted = existing->background_attempted;
-        game.background_queued = existing->background_queued;
-      }
-      *existing = std::move(game);
-      ++published;
+      game.cover = existing->cover;
+      game.cover_use = existing->cover_use;
+      game.cover_request = existing->cover_request;
+      game.cover_loaded_at = existing->cover_loaded_at;
+      game.cover_attempted = existing->cover_attempted;
+      game.cover_queued = existing->cover_queued;
+      game.background = existing->background;
+      game.background_use = existing->background_use;
+      game.background_request = existing->background_request;
+      game.background_attempted = existing->background_attempted;
+      game.background_queued = existing->background_queued;
     }
-  }
-  if (published != 0)
-  {
-    state->unsorted_published += published;
-    const std::size_t first_page = static_cast<std::size_t>(std::max(1, GridPageSize()));
-    if (m_games.size() <= first_page || state->unsorted_published >= 16)
-    {
-      SortGames();
-      state->unsorted_published = 0;
-    }
-    else
-    {
-      RebuildVisibleGames();
-    }
+    *existing = std::move(game);
   }
 
-  bool queue_empty = false;
+  state->unsorted_published += published;
+  if (complete && drained)
   {
-    std::lock_guard lock(state->mutex);
-    queue_empty = state->ready.empty();
-  }
-  if (!queue_empty)
-  {
-    SDL_Event wake{};
-    wake.type = SDL_USEREVENT;
-    wake.user.code = 0x444c5343;
-    SDL_PushEvent(&wake);
-  }
-  if (!state->complete.load(std::memory_order_acquire) || !queue_empty)
-    return;
-  if (m_library_scan_thread.joinable())
     m_library_scan_thread.join();
-  if (!state->cancel.load(std::memory_order_acquire))
-  {
-    SaveLibraryIdentities();
+    m_library_scan.reset();
+    m_installed_titles = state->installed_titles;
+    m_offline_sources.insert(m_offline_sources.end(), state->offline_sources.begin(),
+                             state->offline_sources.end());
+    if (m_library_identities_dirty)
+      SaveLibraryIdentities();
     SortGames();
   }
-  m_library_scan.reset();
-  m_library_refresh_requested = false;
+  else if (published && (m_games.size() <= static_cast<std::size_t>(GridPageSize()) ||
+                         state->unsorted_published >= 16))
+  {
+    SortGames();
+    state->unsorted_published = 0;
+  }
+  else if (published)
+  {
+    RebuildVisibleGames();
+  }
+}
+
+// Follows USB drives that were connected or removed.
+void Launcher::RefreshUsbLibrary()
+{
+  const Uint32 now = SDL_GetTicks();
+  if (const std::uint64_t generation = Storage::UsbStatusGeneration();
+      generation != m_usb_generation)
+  {
+    m_usb_generation = generation;
+    m_usb_refresh_at = now + 350;
+  }
+  if (!m_usb_refresh_at || !SDL_TICKS_PASSED(now, m_usb_refresh_at))
+    return;
+  m_usb_refresh_at = 0;
+  std::unordered_map<std::string, std::string> old_roots;
+  for (const Storage::Location& location : m_usb_locations)
+    old_roots.emplace(location.id, location.path);
+  m_usb_locations = Storage::ListUsbLocations();
+  RefreshConfiguredUsbSources();
+
+  std::unordered_set<std::string> changed_ids;
+  for (const Storage::Location& location : m_usb_locations)
+  {
+    const auto old = old_roots.find(location.id);
+    if (old == old_roots.end() || old->second != location.path)
+      changed_ids.insert(location.id);
+    if (old != old_roots.end())
+      old_roots.erase(old);
+  }
+  // (what is left was removed)
+  // The same drives at the same places: one was removed and connected again.
+  if (changed_ids.empty() && old_roots.empty())
+  {
+    for (const Storage::Location& location : m_usb_locations)
+      changed_ids.insert(location.id);
+  }
+  // A removed drive can still have a WAD in the running scan, which hides an installed title.
+  m_pending_nand_reconciliation |= !old_roots.empty();
+  for (const std::string& source : m_sources)
+  {
+    const auto binding = m_usb_source_bindings.find(Lower(source));
+    if (binding != m_usb_source_bindings.end() && changed_ids.contains(binding->second.first) &&
+        !std::ranges::contains(m_pending_scan_sources, source))
+      m_pending_scan_sources.push_back(source);
+  }
+  for (const auto& [id, root] : old_roots)
+    changed_ids.insert(id);
+  std::erase_if(m_games, [&](Game& game) {
+    if (!game.storage_id.starts_with("usb:") || !changed_ids.contains(game.storage_id.substr(4)))
+      return false;
+    ReleaseGameArtwork(game);
+    return true;
+  });
+  // (until they're scanned again)
+  m_unavailable_usb_ids.insert(changed_ids.begin(), changed_ids.end());
+  RebuildVisibleGames();
 }
 
 void Launcher::ScanGames()
@@ -5668,8 +5283,6 @@ void Launcher::DrawScrollbar(float x, float y, float height, int top, int visibl
 
 void Launcher::Toast(std::string_view message)
 {
-  // Toasts are translated here, so text passed to the renderer is never taken for a translation
-  // key.
   m_toast = Tr(message);
   m_toast_until = SDL_GetTicks() + 1800;
 }
@@ -5891,7 +5504,12 @@ ui::Row Launcher::DisplayRow(const Row& row) const
   }
   item.value = row.localize_value ? Tr(row.value) : row.value;
   item.on = item.value == Tr("On");
-  if (!row.plain_value && (item.on || item.value == Tr("Off")))
+  if (!row.card_detail.empty())
+  {
+    item.kind = ui::Row::Card;
+    item.detail = Tr(row.card_detail);
+  }
+  else if (!row.plain_value && (item.on || item.value == Tr("Off")))
     item.kind = ui::Row::Toggle;
   else if (row.enabled)
     item.kind = row.adjustable ? ui::Row::Stepped : ui::Row::Opens;
@@ -5904,6 +5522,8 @@ void Launcher::RunRows(std::string_view title, std::string_view context,
                        std::function<bool(int)> resettable, std::function<void(int)> show_info)
 {
   const SettingsPage open(m_rail);
+  const bool per_game = m_rail && !m_rail->game.empty() && title != "Game Boy Advance link" &&
+                        title != "Skylanders portal";
   // (a reference into the map stays valid when the map grows)
   int& selection = m_row_positions[std::string(title) + '\n' + std::string(context)];
   std::vector<Row> rows;
@@ -5940,7 +5560,8 @@ void Launcher::RunRows(std::string_view title, std::string_view context,
     const int button_index = button_row();
     if (button_index < 0)
     {
-      list.Layout(panel, static_cast<int>(shown.size()), groups, m_rail != nullptr);
+      list.Layout(panel, static_cast<int>(shown.size()), groups, m_rail != nullptr,
+                  !shown.empty() && !rows[shown[0]].card_detail.empty());
       DrawRows(&list, selection, display);
       return;
     }
@@ -6014,7 +5635,8 @@ void Launcher::RunRows(std::string_view title, std::string_view context,
         const SettingHelpInfo info = SettingHelpFor(title, row);
         ShowInfoCard(title, row.label, info.kind, info.description,
                      row.value == ">" ? std::string_view{} : std::string_view(row.value),
-                     SettingScope(title, context), row.localize_label, row.localize_value);
+                     per_game ? "Per-game setting" : "Global setting", row.localize_label,
+                     row.localize_value);
       }
       else if (input.kind == RowInput::Kind::Button && input.value == BUTTON_Y && can_reset(index))
       {
@@ -6085,94 +5707,19 @@ CoverDecodeResult Launcher::DecodeCover(const CoverDecodeJob& job)
   CoverDecodeResult result;
   result.key = job.key;
   result.request = job.request;
-  result.epoch = job.epoch;
   result.background = job.background;
-  SDL_Surface* surface = nullptr;
-  bool custom_exists = RegularFileExists(job.custom_path);
-  // Finish an interrupted import first (its backup is looked for only when the cover is missing).
-  if (!custom_exists && RegularFileExists(job.custom_path + ".old"))
+  SDL_Surface* source = ui::LoadPicture(job.path);
+  // (an import that was cut off has left the old picture under this name)
+  if (!source && std::rename((job.path + ".old").c_str(), job.path.c_str()) == 0)
+    source = ui::LoadPicture(job.path);
+  if (source && source->w <= 8192 && source->h <= 8192 && source->w * source->h <= 16 * 1024 * 1024)
   {
-    (void)RecoverAtomicFile(job.custom_path);
-    custom_exists = RegularFileExists(job.custom_path);
+    SDL_Rect size{0, 0, source->w, source->h};
+    if (size.w > job.width || size.h > job.height)
+      size = ui::Fitted(size.w, size.h, {0, 0, job.width, job.height});
+    result.picture.reset(ui::Scaled(source, size.w, size.h));
   }
-  if (custom_exists)
-    surface = IMG_Load(job.custom_path.c_str());
-  if (!surface && job.metadata)
-  {
-    const UICommon::GameCover& cover = job.metadata->GetCoverImage();
-    if (!cover.empty() && cover.buffer.size() <= static_cast<std::size_t>(INT_MAX))
-    {
-      if (SDL_RWops* stream =
-              SDL_RWFromConstMem(cover.buffer.data(), static_cast<int>(cover.buffer.size())))
-        surface = IMG_Load_RW(stream, 1);
-    }
-  }
-  if (!surface || surface->w < 1 || surface->h < 1 || surface->w > 8192 || surface->h > 8192 ||
-      static_cast<std::uint64_t>(surface->w) * static_cast<std::uint64_t>(surface->h) >
-          16ULL * 1024 * 1024)
-  {
-    if (surface)
-      SDL_FreeSurface(surface);
-    return result;
-  }
-  const int maximum_width = job.background ? 1280 : 360;
-  const int maximum_height = job.background ? 720 : 540;
-  int width = surface->w;
-  int height = surface->h;
-  if (width > maximum_width)
-  {
-    height = static_cast<int>(static_cast<long long>(height) * maximum_width / width);
-    width = maximum_width;
-  }
-  if (height > maximum_height)
-  {
-    width = static_cast<int>(static_cast<long long>(width) * maximum_height / height);
-    height = maximum_height;
-  }
-  if (width != surface->w || height != surface->h)
-  {
-    SDL_Surface* scaled = SDL_CreateRGBSurfaceWithFormat(0, std::max(1, width), std::max(1, height),
-                                                         32, SDL_PIXELFORMAT_RGBA32);
-    if (!scaled)
-    {
-      SDL_FreeSurface(surface);
-      return result;
-    }
-    SDL_BlendMode blend = SDL_BLENDMODE_NONE;
-    SDL_GetSurfaceBlendMode(surface, &blend);
-    SDL_SetSurfaceBlendMode(surface, SDL_BLENDMODE_NONE);
-    const bool copied = SDL_BlitScaled(surface, nullptr, scaled, nullptr) == 0;
-    SDL_SetSurfaceBlendMode(surface, blend);
-    SDL_FreeSurface(surface);
-    if (!copied)
-    {
-      SDL_FreeSurface(scaled);
-      return result;
-    }
-    surface = scaled;
-  }
-  SDL_Surface* rgba = SDL_ConvertSurfaceFormat(surface, SDL_PIXELFORMAT_RGBA32, 0);
-  SDL_FreeSurface(surface);
-  if (!rgba)
-    return result;
-  const bool must_lock = SDL_MUSTLOCK(rgba);
-  if (must_lock && SDL_LockSurface(rgba) != 0)
-  {
-    SDL_FreeSurface(rgba);
-    return result;
-  }
-  result.width = rgba->w;
-  result.height = rgba->h;
-  result.pixels.resize(static_cast<std::size_t>(result.width) * result.height * 4);
-  for (int row = 0; row < result.height; ++row)
-  {
-    std::memcpy(result.pixels.data() + static_cast<std::size_t>(row) * result.width * 4,
-                static_cast<const Uint8*>(rgba->pixels) + static_cast<std::size_t>(row) * rgba->pitch,
-                static_cast<std::size_t>(result.width) * 4);
-  }
-  if (must_lock)
-    SDL_UnlockSurface(rgba);
-  SDL_FreeSurface(rgba);
+  SDL_FreeSurface(source);
   return result;
 }
 
@@ -6197,7 +5744,7 @@ void Launcher::CoverDecodeThread()
     bool publish = false;
     {
       std::lock_guard lock(m_cover_decode_mutex);
-      if (!m_cover_decode_stop && job.epoch == m_cover_decode_epoch)
+      if (!m_cover_decode_stop)
       {
         m_cover_decode_ready.emplace_back(std::move(result));
         publish = true;
@@ -6205,10 +5752,7 @@ void Launcher::CoverDecodeThread()
     }
     if (publish)
     {
-      SDL_Event wake{};
-      wake.type = SDL_USEREVENT;
-      wake.user.code = 0x434f5652;  // COVR: a decoded cover is ready for SDL upload.
-      SDL_PushEvent(&wake);
+      WakeUi();
     }
   }
 }
@@ -6244,7 +5788,6 @@ void Launcher::CancelQueuedCoverDecodes()
 {
   {
     std::lock_guard lock(m_cover_decode_mutex);
-    ++m_cover_decode_epoch;
     m_cover_decode_jobs.clear();
     m_cover_decode_ready.clear();
   }
@@ -6289,8 +5832,12 @@ void Launcher::QueueCoverDecode(Game* game, bool priority, bool background)
   CoverDecodeJob job;
   job.key = game->key;
   job.background = background;
-  job.custom_path = background ? BackgroundPath(*game) : CoverPath(*game);
-  job.metadata = background ? nullptr : game->metadata;
+  job.path = background ? BackgroundPath(*game) : CoverPath(*game);
+  // As sharp as the output needs: covers as they are at 4K, backgrounds up to 1080p.
+  const float detail = background ? std::clamp(m_ui_scale, 1.0f, 1.5f) :
+                                    std::clamp(m_ui_scale / 1.5f, 1.0f, 5 / 3.0f);
+  job.width = static_cast<int>((background ? 1280 : 360) * detail);
+  job.height = static_cast<int>((background ? 720 : 540) * detail);
   job.request = ++m_cover_request_serial;
   request = job.request;
   queued = true;
@@ -6298,7 +5845,6 @@ void Launcher::QueueCoverDecode(Game* game, bool priority, bool background)
   bool did_drop = false;
   {
     std::lock_guard lock(m_cover_decode_mutex);
-    job.epoch = m_cover_decode_epoch;
     if (m_cover_decode_jobs.size() >= COVER_JOB_LIMIT)
     {
       dropped = std::move(m_cover_decode_jobs.back());
@@ -6323,33 +5869,6 @@ void Launcher::QueueCoverDecode(Game* game, bool priority, bool background)
   m_cover_decode_condition.notify_one();
 }
 
-SDL_Texture* Launcher::UploadCoverTexture(const CoverDecodeResult& result)
-{
-  if (!m_renderer || result.width < 1 || result.height < 1 || result.pixels.empty())
-    return nullptr;
-  SDL_Texture* texture = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32,
-                                           SDL_TEXTUREACCESS_STATIC, result.width, result.height);
-  if (texture && SDL_UpdateTexture(texture, nullptr, result.pixels.data(), result.width * 4) != 0)
-  {
-    SDL_DestroyTexture(texture);
-    texture = nullptr;
-  }
-  if (!texture)
-  {
-    SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormatFrom(
-        const_cast<Uint8*>(result.pixels.data()), result.width, result.height, 32,
-        result.width * 4, SDL_PIXELFORMAT_RGBA32);
-    if (surface)
-    {
-      texture = SDL_CreateTextureFromSurface(m_renderer, surface);
-      SDL_FreeSurface(surface);
-    }
-  }
-  if (texture)
-    SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
-  return texture;
-}
-
 void Launcher::PumpCoverDecodeResults()
 {
   int uploads = 0;
@@ -6361,7 +5880,7 @@ void Launcher::PumpCoverDecodeResults()
       std::lock_guard lock(m_cover_decode_mutex);
       if (m_cover_decode_ready.empty())
         break;
-      if (!m_cover_decode_ready.front().pixels.empty() && uploads >= COVER_UPLOAD_BUDGET)
+      if (m_cover_decode_ready.front().picture && uploads >= COVER_UPLOAD_BUDGET)
         break;
       result = std::move(m_cover_decode_ready.front());
       m_cover_decode_ready.pop_front();
@@ -6369,17 +5888,19 @@ void Launcher::PumpCoverDecodeResults()
     m_cover_decode_condition.notify_one();
     ++processed;
     const auto game = std::ranges::find(m_games, result.key, &Game::key);
-    if (game == m_games.end() || result.epoch != m_cover_decode_epoch ||
+    if (game == m_games.end() ||
         (result.background ? game->background_request : game->cover_request) != result.request)
       continue;
     (result.background ? game->background_queued : game->cover_queued) = false;
     (result.background ? game->background_attempted : game->cover_attempted) = true;
-    if (result.pixels.empty())
+    if (!result.picture)
       continue;
-    SDL_Texture* texture = UploadCoverTexture(result);
+    SDL_Texture* texture = TakeTexture(result.picture.release());
     ++uploads;
     if (!texture)
       continue;
+    // (it fades in)
+    m_interaction_animation_until = SDL_GetTicks() + 220;
     if (result.background)
     {
       InstallBackground(&*game, texture);
@@ -6396,45 +5917,28 @@ void Launcher::PumpCoverDecodeResults()
   }
 }
 
-SDL_Texture* Launcher::LoadScaledTexture(const std::string& path, int width, int height,
-                                         bool preserve_aspect)
+// A texture of a surface, which is freed.
+SDL_Texture* Launcher::TakeTexture(SDL_Surface* surface)
 {
-  SDL_Surface* source = IMG_Load(path.c_str());
-  if (!source)
-    return nullptr;
-  // Decode at output resolution; callers pass logical sizes.
-  int decode_width = std::max(1, static_cast<int>(std::lround(width * m_ui_scale)));
-  int decode_height = std::max(1, static_cast<int>(std::lround(height * m_ui_scale)));
-  if (preserve_aspect && source->w > 0 && source->h > 0)
-  {
-    const double scale = std::min(static_cast<double>(decode_width) / source->w,
-                                  static_cast<double>(decode_height) / source->h);
-    decode_width = std::max(1, static_cast<int>(std::lround(source->w * scale)));
-    decode_height = std::max(1, static_cast<int>(std::lround(source->h * scale)));
-  }
-  SDL_Surface* scaled = SDL_CreateRGBSurfaceWithFormat(0, decode_width, decode_height, 32,
-                                                       SDL_PIXELFORMAT_RGBA32);
-  if (!scaled)
-  {
-    SDL_FreeSurface(source);
-    return nullptr;
-  }
-  SDL_BlendMode blend = SDL_BLENDMODE_NONE;
-  SDL_GetSurfaceBlendMode(source, &blend);
-  SDL_SetSurfaceBlendMode(source, SDL_BLENDMODE_NONE);
-  const bool copied = SDL_BlitScaled(source, nullptr, scaled, nullptr) == 0;
-  SDL_SetSurfaceBlendMode(source, blend);
-  SDL_FreeSurface(source);
-  if (!copied)
-  {
-    SDL_FreeSurface(scaled);
-    return nullptr;
-  }
-  SDL_Texture* texture = SDL_CreateTextureFromSurface(m_renderer, scaled);
-  SDL_FreeSurface(scaled);
+  SDL_Texture* texture = surface ? SDL_CreateTextureFromSurface(m_renderer, surface) : nullptr;
+  SDL_FreeSurface(surface);
   if (texture)
     SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
   return texture;
+}
+
+// A picture to be shown within a box of layout units, at the output's resolution.
+SDL_Texture* Launcher::LoadFittedTexture(const std::string& path, float width, float height)
+{
+  SDL_Surface* source = ui::LoadPicture(path);
+  if (!source)
+    return nullptr;
+  const SDL_Rect size = ui::Fitted(source->w, source->h,
+                                   {0, 0, static_cast<int>(std::lround(width * m_ui_scale)),
+                                    static_cast<int>(std::lround(height * m_ui_scale))});
+  SDL_Surface* scaled = ui::Scaled(source, size.w, size.h);
+  SDL_FreeSurface(source);
+  return TakeTexture(scaled);
 }
 
 void Launcher::EvictCover()
@@ -6517,16 +6021,9 @@ void Launcher::InstallBackground(Game* game, SDL_Texture* texture)
     if (!victim || candidate.background_use < victim->background_use)
       victim = &candidate;
   }
+  // (a victim: the three that are shown don't fill the cache)
   if (resident >= BACKGROUND_CACHE_LIMIT)
-  {
-    if (!victim)
-    {
-      SDL_DestroyTexture(texture);
-      game->background_attempted = false;
-      return;
-    }
     ReloadBackground(victim);
-  }
   game->background = texture;
   game->background_use = ++m_cover_use;
 }
@@ -6642,7 +6139,10 @@ SDL_FRect Launcher::LibraryEmptyActionRect() const
 
 void Launcher::DrawLibraryEmpty()
 {
-  const bool scanning = m_library_scan != nullptr && m_games.empty();
+  // Also while the shares and USB drives are being connected.
+  const bool scanning =
+      m_games.empty() && (m_library_scan || m_usb_starting || m_usb_refresh_at != 0 ||
+                          (m_smb_auto_mount && !m_smb_auto_mount->tried));
   const char* title = scanning                                 ? "Loading game library..." :
                       m_library_view == LibraryView::Recent    ? "Nothing played yet" :
                       m_library_view == LibraryView::Favorites ? "No favorites yet" :
@@ -7098,34 +6598,43 @@ bool Launcher::SetGameSettings(const Game& game,
                                                                 std::optional<std::string>>>
                                    edits)
 {
-  const std::string path = GameIniPath(game);
-  if (path.empty())
-    return false;
-  if (!File::CreateFullPath(path))
-    return false;
-  Common::IniFile ini;
-  ini.Load(path);
-  for (const auto& [section, key, value] : edits)
-  {
-    if (value)
-      ini.GetOrCreateSection(section)->Set(std::string(key), *value);
-    else
-      ini.DeleteKey(section, key);
-  }
-  const bool saved = ini.Save(path);
-  if (saved)
+  const auto apply = [&](const std::string& path, bool only_reset) {
+    Common::IniFile ini;
+    ini.Load(path);
+    bool changed = false;
+    for (const auto& [section, key, value] : edits)
+    {
+      if (!value)
+      {
+        changed |= ini.DeleteKey(section, key);
+      }
+      else if (!only_reset)
+      {
+        ini.GetOrCreateSection(section)->Set(std::string(key), *value);
+        changed = true;
+      }
+    }
+    if (!changed)
+      return true;
     m_game_ini_cache.erase(path);
-  return saved;
+    // (a file without settings would still be shown as the game's own)
+    if (std::ranges::all_of(ini.GetSections(), [](const Common::IniFile::Section& section) {
+          return section.GetValues().empty() && !section.HasLines();
+        }))
+      return File::Delete(path);
+    return File::CreateFullPath(path) && ini.Save(path);
+  };
+  const std::string path = GameIniPath(game);
+  const std::string shared = SharedGameIniPath(game);
+  // A value that is reset can also come from the file that all copies of the game share.
+  return !path.empty() && apply(path, false) &&
+         (shared.empty() || shared == path || apply(shared, true));
 }
 
 void Launcher::InvalidateGameSettingCache(const Game& game) const
 {
-  const std::string path = GameIniPath(game);
-  if (!path.empty())
-    m_game_ini_cache.erase(path);
-  const std::string shared_path = SharedGameIniPath(game);
-  if (!shared_path.empty() && shared_path != path)
-    m_game_ini_cache.erase(shared_path);
+  m_game_ini_cache.erase(GameIniPath(game));
+  m_game_ini_cache.erase(SharedGameIniPath(game));
 }
 
 void Launcher::ClearGameSettings(Game& game)
@@ -7159,39 +6668,26 @@ void Launcher::ClearGameSettings(Game& game)
                   std::array<std::string, 2>{Tools::ResultMessage(result), error}, true);
 }
 
+bool Launcher::GameBool(const Game& game, std::string_view section, std::string_view key,
+                        bool global) const
+{
+  const auto local = GetGameSetting(game, section, key);
+  if (!local)
+    return global;
+  const std::string normalized = Lower(*local);
+  return normalized == "true" || normalized == "1" || normalized == "yes";
+}
+
 std::string Launcher::PerGameBoolLabel(const Game& game, std::string_view section,
                                        std::string_view key, bool global, bool inverted) const
 {
-  const auto local = GetGameSetting(game, section, key);
-  bool value = global;
-  if (local)
-  {
-    const std::string normalized = Lower(*local);
-    value = normalized == "true" || normalized == "1" || normalized == "yes";
-  }
-  if (inverted)
-    value = !value;
-  return value ? "On" : "Off";
+  return GameBool(game, section, key, global) != inverted ? "On" : "Off";
 }
 
-void Launcher::EditPerGameBool(Game& game, std::string_view title, std::string_view section,
-                               std::string_view key, bool global, int delta,
-                               std::string_view on_label, std::string_view off_label, bool inverted)
+void Launcher::TogglePerGameBool(const Game& game, std::string_view section, std::string_view key,
+                                 bool global)
 {
-  const auto local = GetGameSetting(game, section, key);
-  bool value = global;
-  if (local)
-  {
-    const std::string normalized = Lower(*local);
-    value = normalized == "true" || normalized == "1" || normalized == "yes";
-  }
-  if (inverted)
-    value = !value;
-  const std::array<std::string_view, 2> labels = {on_label, off_label};
-  value = SelectChoice(title, labels, value ? 0 : 1, delta) == 0;
-  if (inverted)
-    value = !value;
-  SetGameSetting(game, section, key, value ? "True" : "False");
+  SetGameSetting(game, section, key, GameBool(game, section, key, global) ? "False" : "True");
 }
 
 void Launcher::EmulationSettings(bool per_game, Game* game)
@@ -7220,8 +6716,9 @@ void Launcher::EmulationSettings(bool per_game, Game* game)
     return PerGameBoolLabel(*game, "Core", key, global);
   };
 #ifdef __SWITCH2__
-  // The CPU boost heads the global page, in a group of its own.
-  const int boost_rows = per_game ? 0 : 3;
+  // The CPU boost heads the page. ("Dolphin.Switch": how a game's file names dolphin-emu.ini's section.)
+  constexpr int boost_rows = 1;
+  static constexpr std::string_view BOOST_SECTION = "Dolphin.Switch", BOOST_KEY = "KeepCpuBoost";
 #else
   constexpr int boost_rows = 0;
 #endif
@@ -7253,14 +6750,10 @@ void Launcher::EmulationSettings(bool per_game, Game* game)
         }
         std::vector<Row> rows;
 #ifdef __SWITCH2__
-        if (boost_rows != 0)
-        {
-          rows.push_back({.label = "Higher CPU clock, lower GPU clock", .section_heading = true});
-          rows.push_back(
-              {"CPU Boost", Config::Get(Config::MAIN_SWITCH_KEEP_CPU_BOOST) ? "On" : "Off"});
-          rows.back().icon = ui::Icon::System;
-          rows.push_back({.section_heading = true});
-        }
+        const bool boost = Config::Get(Config::MAIN_SWITCH_KEEP_CPU_BOOST);
+        rows.push_back({"CPU Boost", per_game ? PerGameBoolLabel(*game, BOOST_SECTION, BOOST_KEY, boost) :
+                                                std::string(boost ? "On" : "Off")});
+        rows.back().card_detail = "Higher CPU clock, lower GPU clock";
 #endif
         rows.insert(
             rows.end(),
@@ -7279,11 +6772,18 @@ void Launcher::EmulationSettings(bool per_game, Game* game)
       },
       [&](int index, int delta) {
 #ifdef __SWITCH2__
-        if (boost_rows != 0 && index == 1)
+        if (index == 0)
         {
-          Config::SetBase(Config::MAIN_SWITCH_KEEP_CPU_BOOST,
-                          !Config::Get(Config::MAIN_SWITCH_KEEP_CPU_BOOST));
-          MarkConfigDirty();
+          const bool boost = Config::Get(Config::MAIN_SWITCH_KEEP_CPU_BOOST);
+          if (per_game)
+          {
+            TogglePerGameBool(*game, BOOST_SECTION, BOOST_KEY, boost);
+          }
+          else
+          {
+            Config::SetBase(Config::MAIN_SWITCH_KEEP_CPU_BOOST, !boost);
+            MarkConfigDirty();
+          }
           return false;
         }
 #endif
@@ -7322,10 +6822,7 @@ void Launcher::EmulationSettings(bool per_game, Game* game)
               Config::Get(Config::MAIN_FAST_DISC_SPEED), Config::Get(Config::MAIN_MMU)};
           if (per_game)
           {
-            static constexpr std::array<std::string_view, 4> titles = {
-                "Dual Core", "Enable cheats", "Fast disc speed", "MMU emulation"};
-            EditPerGameBool(*game, titles[index - 1], "Core", keys[index - 1], globals[index - 1],
-                            delta);
+            TogglePerGameBool(*game, "Core", keys[index - 1], globals[index - 1]);
           }
           else
           {
@@ -7379,9 +6876,12 @@ void Launcher::EmulationSettings(bool per_game, Game* game)
       },
       [&](int index) {
 #ifdef __SWITCH2__
-        if (boost_rows != 0 && index == 1)
+        if (index == 0)
         {
-          ResetConfigSetting(Config::MAIN_SWITCH_KEEP_CPU_BOOST);
+          if (per_game)
+            SetGameSetting(*game, BOOST_SECTION, BOOST_KEY, std::nullopt);
+          else
+            ResetConfigSetting(Config::MAIN_SWITCH_KEEP_CPU_BOOST);
           return true;
         }
 #endif
@@ -7542,8 +7042,7 @@ void Launcher::AdvancedEmulationSettings(bool per_game, Game* game)
           }
           if (per_game)
           {
-            EditPerGameBool(*game, std::string(BOOL_KEYS[bool_index]), "Core",
-                            BOOL_KEYS[bool_index], globals[bool_index], delta);
+            TogglePerGameBool(*game, "Core", BOOL_KEYS[bool_index], globals[bool_index]);
           }
           else
           {
@@ -7670,7 +7169,6 @@ void Launcher::GraphicsSettings(bool per_game, Game* game)
       const auto iterator = std::ranges::find(values, std::atoi(value->c_str()));
       if (iterator != values.end())
         selected = iterator - values.begin();
-      return std::string(labels[selected]);
     }
     return std::string(labels[selected]);
   };
@@ -7769,8 +7267,7 @@ void Launcher::GraphicsSettings(bool per_game, Game* game)
           const bool global = Config::Get(Config::GFX_SWITCH_GLTHREAD);
           if (per_game)
           {
-            EditPerGameBool(*game, "GLThread", "Video_Settings", "SwitchGLThread", global,
-                            delta);
+            TogglePerGameBool(*game, "Video_Settings", "SwitchGLThread", global);
           }
           else
           {
@@ -7807,7 +7304,7 @@ void Launcher::GraphicsSettings(bool per_game, Game* game)
           const bool global = Config::Get(Config::GFX_VSYNC);
           if (per_game)
           {
-            EditPerGameBool(*game, "VSync", "Video_Hardware", "VSync", global, delta);
+            TogglePerGameBool(*game, "Video_Hardware", "VSync", global);
           }
           else
           {
@@ -7837,10 +7334,8 @@ void Launcher::GraphicsSettings(bool per_game, Game* game)
               Config::Get(Config::GFX_CROP_TO_ASPECT_RATIO), Config::Get(Config::GFX_SHOW_FPS)};
           if (per_game)
           {
-            static constexpr std::array<std::string_view, 3> titles = {
-                "Wait for shaders before starting", "Crop to aspect ratio", "Show FPS"};
-            EditPerGameBool(*game, titles[graphics_index - 5], "Video_Settings",
-                            keys[graphics_index - 5], values[graphics_index - 5], delta);
+            TogglePerGameBool(*game, "Video_Settings", keys[graphics_index - 5],
+                              values[graphics_index - 5]);
           }
           else
           {
@@ -7956,8 +7451,7 @@ void Launcher::TexturePackSettings(bool per_game, Game* game)
         if (index < 0 || index >= static_cast<int>(settings.size()))
           return false;
         if (per_game)
-          EditPerGameBool(*game, labels[index], "Video_Settings", keys[index],
-                          Config::Get(*settings[index]), delta);
+          TogglePerGameBool(*game, "Video_Settings", keys[index], Config::Get(*settings[index]));
         else
         {
           Config::SetBase(*settings[index], !Config::Get(*settings[index]));
@@ -8011,8 +7505,8 @@ void Launcher::GraphicsModSettings(bool per_game, Game* game)
         if (index == 0)
         {
           if (per_game)
-            EditPerGameBool(*game, "Enable graphics mods", "Video_Settings", "EnableMods",
-                            Config::Get(Config::GFX_MODS_ENABLE), delta);
+            TogglePerGameBool(*game, "Video_Settings", "EnableMods",
+                              Config::Get(Config::GFX_MODS_ENABLE));
           else
           {
             Config::SetBase(Config::GFX_MODS_ENABLE, !Config::Get(Config::GFX_MODS_ENABLE));
@@ -8082,6 +7576,7 @@ void Launcher::FrameGenerationSettings(bool per_game, Game* game)
   static constexpr std::array<std::string_view, 2> TARGET_STRINGS = {"0", "60"};
   static constexpr std::array<std::string_view, 2> TARGET_LABELS = {"Auto", "60 FPS"};
 #endif
+  static constexpr std::array<std::string_view, 2> MODEL_LABELS = {"LSFG 3.1", "LSFG 4"};
   // LSFG's optical-flow resolutions; the console's default is the recommended one.
   static constexpr std::array<float, 3> FLOW_SCALES = {0.25f, 0.5f, 1.0f};
   static constexpr std::array<std::string_view, 3> FLOW_VALUES = {"0.25", "0.5", "1"};
@@ -8102,6 +7597,9 @@ void Launcher::FrameGenerationSettings(bool per_game, Game* game)
   };
   const auto effective_enabled = [&] {
     return parse_bool(local("LSFGEnabled"), Config::Get(Config::GFX_LSFG_ENABLED));
+  };
+  const auto effective_model = [&] {
+    return parse_int(local("LSFGModel"), Config::Get(Config::GFX_LSFG_MODEL)) == 4 ? 1 : 0;
   };
   const auto effective_mode = [&] {
     const std::string raw = Lower(local("LSFGMode").value_or(Config::Get(Config::GFX_LSFG_MODE)));
@@ -8154,6 +7652,7 @@ void Launcher::FrameGenerationSettings(bool per_game, Game* game)
   {
     Enabled,
     DllStatus,
+    Model,
     Mode,
     Multiplier,
     TargetFps,
@@ -8168,17 +7667,15 @@ void Launcher::FrameGenerationSettings(bool per_game, Game* game)
     MakoSmaa,
   };
   std::vector<FgRow> visible_rows;
+  const bool installed = DolphinSwitch::FrameGeneration::IsDllInstalled();
+  const bool prepared = DolphinSwitch::FrameGeneration::AreDekoShadersPrepared();
+  const bool has_fp16 = DolphinSwitch::FrameGeneration::DllHasFp16();
 
   RunRows(
       per_game ? "Game frame generation" : "Frame Generation", game ? game->title : std::string{},
       [&] {
-        const bool installed = DolphinSwitch::FrameGeneration::IsDllInstalled();
-        const bool prepared = DolphinSwitch::FrameGeneration::AreDekoShadersPrepared();
-        const std::string backend = per_game && game ?
-                                        GetGameSetting(*game, "Core", "GFXBackend")
-                                            .value_or(Config::Get(Config::MAIN_GFX_BACKEND)) :
-                                        Config::Get(Config::MAIN_GFX_BACKEND);
-        const bool ready = installed || (backend == "Deko3D" && prepared);
+        const bool ready =
+            installed || (prepared && RendererName(per_game ? game : nullptr) == "Deko3D");
         const bool enabled = effective_enabled();
         const int mode = effective_mode();
         const int mult = effective_mult();
@@ -8191,68 +7688,42 @@ void Launcher::FrameGenerationSettings(bool per_game, Game* game)
 
         visible_rows.clear();
         std::vector<Row> rows;
+        const auto on_off = [](bool on) { return std::string(on ? "On" : "Off"); };
         const auto push = [&](FgRow id, Row row) {
           visible_rows.push_back(id);
           rows.push_back(std::move(row));
         };
 
         push(FgRow::Enabled,
-             {"LSFG (Vulkan / " DEKO3D_DISPLAY_NAME ")",
-              per_game ? PerGameBoolLabel(*game, "Video_Settings", "LSFGEnabled",
-                                          Config::Get(Config::GFX_LSFG_ENABLED)) :
-                         std::string(enabled ? "On" : "Off"),
-              ready || enabled});
+             {"LSFG (Vulkan / " DEKO3D_DISPLAY_NAME ")", on_off(enabled), ready || enabled});
         push(FgRow::DllStatus, {"Lossless.dll", installed ? "Installed" : "Missing", false, false,
                                 false, true, true, installed ? ui::GOOD : ui::WARNING});
         if (enabled)
         {
-          push(FgRow::Mode,
-               {"Frame generation mode", std::string(MODE_LABELS[mode]), ready && enabled});
+          push(FgRow::Model, {"Model", std::string(MODEL_LABELS[effective_model()]), ready});
+          push(FgRow::Mode, {"Frame generation mode", std::string(MODE_LABELS[mode]), ready});
           if (mode == 1)
-            push(FgRow::Multiplier, {"Multiplier", std::string(MULT_LABELS[mult]), ready && enabled});
+            push(FgRow::Multiplier, {"Multiplier", std::string(MULT_LABELS[mult]), ready});
           else
-            push(FgRow::TargetFps,
-                 {"Adaptive target", std::string(TARGET_LABELS[target]), ready && enabled});
-          push(FgRow::Flow, {"Flow resolution", std::string(FLOW_LABELS[flow]), ready && enabled});
-          push(FgRow::Performance,
-               {"Performance mode",
-                per_game ? PerGameBoolLabel(*game, "Video_Settings", "LSFGPerformanceMode",
-                                            Config::Get(Config::GFX_LSFG_PERFORMANCE_MODE)) :
-                           std::string(performance ? "On" : "Off"),
-                ready && enabled});
+            push(FgRow::TargetFps, {"Adaptive target", std::string(TARGET_LABELS[target]), ready});
+          push(FgRow::Flow, {"Flow resolution", std::string(FLOW_LABELS[flow]), ready});
+          // LSFG 4 has no lighter shaders. A Lossless.dll that has FP16 is older and runs LSFG 3.1.
+          if (effective_model() == 0 || has_fp16)
+            push(FgRow::Performance, {"Performance mode", on_off(performance), ready});
 #ifdef __SWITCH2__
-          push(FgRow::Fp16,
-               {"Half precision (FP16)",
-                per_game ? PerGameBoolLabel(*game, "Video_Settings", "LSFGFp16",
-                                            Config::Get(Config::GFX_LSFG_FP16)) :
-                           std::string(effective_fp16() ? "On" : "Off"),
-                ready && enabled});
-          push(FgRow::Output120Hz,
-               {"120 Hz Docked Mode",
-                per_game ? PerGameBoolLabel(*game, "Video_Settings", "LSFG120HzOutput",
-                                            Config::Get(Config::GFX_LSFG_120HZ_OUTPUT)) :
-                           std::string(effective_120hz() ? "On" : "Off"),
-                ready && enabled});
+          if (has_fp16)
+            push(FgRow::Fp16, {"Half precision (FP16)", on_off(effective_fp16()), ready});
+          push(FgRow::Output120Hz, {"120 Hz Docked Mode", on_off(effective_120hz()), ready});
 #endif
         }
-        // Independent open MAKO post-processing (works without LSFG / Lossless.dll).
-        push(FgRow::MakoScaler,
-             {"MAKO Scaler",
-              per_game ? PerGameBoolLabel(*game, "Video_Settings", "MakoScaler",
-                                          Config::Get(Config::GFX_MAKO_SCALER)) :
-                         std::string(mako_scaler ? "On" : "Off"),
-              true});
+        // (works without Lossless.dll)
+        push(FgRow::MakoScaler, {"MAKO Scaler", on_off(mako_scaler), true});
         if (mako_scaler)
         {
           push(FgRow::MakoSharpness,
-               {"MAKO Scaler sharpness", std::string(SHARP_LABELS[mako_sharp]), mako_scaler});
+               {"MAKO Scaler sharpness", std::string(SHARP_LABELS[mako_sharp])});
         }
-        push(FgRow::MakoSmaa,
-             {"MAKO SMAA",
-              per_game ? PerGameBoolLabel(*game, "Video_Settings", "MakoSMAA",
-                                          Config::Get(Config::GFX_MAKO_SMAA)) :
-                         std::string(mako_smaa ? "On" : "Off"),
-              true});
+        push(FgRow::MakoSmaa, {"MAKO SMAA", on_off(mako_smaa), true});
         return rows;
       },
       [&](int index, int delta) {
@@ -8263,8 +7734,8 @@ void Launcher::FrameGenerationSettings(bool per_game, Game* game)
         case FgRow::Enabled:
           if (per_game)
           {
-            EditPerGameBool(*game, "LSFG", "Video_Settings", "LSFGEnabled",
-                            Config::Get(Config::GFX_LSFG_ENABLED), delta);
+            TogglePerGameBool(*game, "Video_Settings", "LSFGEnabled",
+                              Config::Get(Config::GFX_LSFG_ENABLED));
             if (effective_enabled())
               SetGameSetting(*game, "Video_Hacks", "SkipDuplicateXFBs", "True");
           }
@@ -8279,10 +7750,26 @@ void Launcher::FrameGenerationSettings(bool per_game, Game* game)
           break;
         case FgRow::DllStatus:
           break;
+        case FgRow::Model:
+        {
+          const int selected = SelectChoice("Model", MODEL_LABELS, effective_model(), delta);
+          if (selected == effective_model())
+            break;
+          if (per_game)
+            SetGameSetting(*game, "Video_Settings", "LSFGModel", selected == 1 ? "4" : "3");
+          else
+          {
+            Config::SetBase(Config::GFX_LSFG_MODEL, selected == 1 ? 4 : 3);
+            MarkConfigDirty();
+          }
+          break;
+        }
         case FgRow::Mode:
         {
           const int selected =
               SelectChoice("Frame generation mode", MODE_LABELS, effective_mode(), delta);
+          if (selected == effective_mode())
+            break;
           if (per_game)
             SetGameSetting(*game, "Video_Settings", "LSFGMode", std::string(MODE_VALUES[selected]));
           else
@@ -8295,6 +7782,8 @@ void Launcher::FrameGenerationSettings(bool per_game, Game* game)
         case FgRow::Multiplier:
         {
           const int selected = SelectChoice("Multiplier", MULT_LABELS, effective_mult(), delta);
+          if (selected == effective_mult())
+            break;
           if (per_game)
             SetGameSetting(*game, "Video_Settings", "LSFGMultiplier",
                            std::string(MULT_STRINGS[selected]));
@@ -8309,6 +7798,8 @@ void Launcher::FrameGenerationSettings(bool per_game, Game* game)
         {
           const int selected =
               SelectChoice("Adaptive target", TARGET_LABELS, effective_target(), delta);
+          if (selected == effective_target())
+            break;
           if (per_game)
             SetGameSetting(*game, "Video_Settings", "LSFGTargetFps",
                            std::string(TARGET_STRINGS[selected]));
@@ -8323,6 +7814,8 @@ void Launcher::FrameGenerationSettings(bool per_game, Game* game)
         {
           const int selected =
               SelectChoice("Flow resolution", FLOW_LABELS, effective_flow(), delta);
+          if (selected == effective_flow())
+            break;
           if (per_game)
             SetGameSetting(*game, "Video_Settings", "LSFGFlowScale",
                            std::string(FLOW_VALUES[selected]));
@@ -8336,8 +7829,8 @@ void Launcher::FrameGenerationSettings(bool per_game, Game* game)
         case FgRow::Performance:
           if (per_game)
           {
-            EditPerGameBool(*game, "LSFG performance mode", "Video_Settings", "LSFGPerformanceMode",
-                            Config::Get(Config::GFX_LSFG_PERFORMANCE_MODE), delta);
+            TogglePerGameBool(*game, "Video_Settings", "LSFGPerformanceMode",
+                              Config::Get(Config::GFX_LSFG_PERFORMANCE_MODE));
           }
           else
           {
@@ -8350,8 +7843,8 @@ void Launcher::FrameGenerationSettings(bool per_game, Game* game)
         case FgRow::Fp16:
           if (per_game)
           {
-            EditPerGameBool(*game, "Half precision (FP16)", "Video_Settings", "LSFGFp16",
-                            Config::Get(Config::GFX_LSFG_FP16), delta);
+            TogglePerGameBool(*game, "Video_Settings", "LSFGFp16",
+                              Config::Get(Config::GFX_LSFG_FP16));
           }
           else
           {
@@ -8362,8 +7855,8 @@ void Launcher::FrameGenerationSettings(bool per_game, Game* game)
         case FgRow::Output120Hz:
           if (per_game)
           {
-            EditPerGameBool(*game, "120 Hz Docked Mode", "Video_Settings", "LSFG120HzOutput",
-                            Config::Get(Config::GFX_LSFG_120HZ_OUTPUT), delta);
+            TogglePerGameBool(*game, "Video_Settings", "LSFG120HzOutput",
+                              Config::Get(Config::GFX_LSFG_120HZ_OUTPUT));
           }
           else
           {
@@ -8376,8 +7869,8 @@ void Launcher::FrameGenerationSettings(bool per_game, Game* game)
         case FgRow::MakoScaler:
           if (per_game)
           {
-            EditPerGameBool(*game, "MAKO Scaler", "Video_Settings", "MakoScaler",
-                            Config::Get(Config::GFX_MAKO_SCALER), delta);
+            TogglePerGameBool(*game, "Video_Settings", "MakoScaler",
+                              Config::Get(Config::GFX_MAKO_SCALER));
           }
           else
           {
@@ -8391,6 +7884,8 @@ void Launcher::FrameGenerationSettings(bool per_game, Game* game)
           const int selected =
               delta != 0 ? std::clamp(cur + delta, 0, static_cast<int>(SHARP_LABELS.size()) - 1) :
                            SelectChoice("MAKO Scaler sharpness", SHARP_LABELS, cur, delta);
+          if (selected == cur)
+            break;
           const int pct = selected * 5;
           if (per_game)
             SetGameSetting(*game, "Video_Settings", "MakoScalerSharpness", std::to_string(pct));
@@ -8404,8 +7899,8 @@ void Launcher::FrameGenerationSettings(bool per_game, Game* game)
         case FgRow::MakoSmaa:
           if (per_game)
           {
-            EditPerGameBool(*game, "MAKO SMAA", "Video_Settings", "MakoSMAA",
-                            Config::Get(Config::GFX_MAKO_SMAA), delta);
+            TogglePerGameBool(*game, "Video_Settings", "MakoSMAA",
+                              Config::Get(Config::GFX_MAKO_SMAA));
           }
           else
           {
@@ -8429,6 +7924,9 @@ void Launcher::FrameGenerationSettings(bool per_game, Game* game)
           {
           case FgRow::Enabled:
             key = "LSFGEnabled";
+            break;
+          case FgRow::Model:
+            key = "LSFGModel";
             break;
           case FgRow::Mode:
             key = "LSFGMode";
@@ -8475,6 +7973,9 @@ void Launcher::FrameGenerationSettings(bool per_game, Game* game)
         case FgRow::Enabled:
           ResetConfigSetting(Config::GFX_LSFG_ENABLED);
           break;
+        case FgRow::Model:
+          ResetConfigSetting(Config::GFX_LSFG_MODEL);
+          break;
         case FgRow::Mode:
           ResetConfigSetting(Config::GFX_LSFG_MODE);
           break;
@@ -8516,6 +8017,13 @@ void Launcher::FrameGenerationSettings(bool per_game, Game* game)
     game->has_game_config = RegularFileExists(GameIniPath(*game));
 }
 
+// The renderer of a game, or the one of all games.
+std::string Launcher::RendererName(const Game* game) const
+{
+  return (game ? GetGameSetting(*game, "Core", "GFXBackend") : std::nullopt)
+      .value_or(Config::Get(Config::MAIN_GFX_BACKEND));
+}
+
 void Launcher::GraphicsEnhancementsSettings(bool per_game, Game* game)
 {
   struct AAChoice
@@ -8524,20 +8032,13 @@ void Launcher::GraphicsEnhancementsSettings(bool per_game, Game* game)
     bool ssaa;
     std::string label;
   };
+  const std::string renderer = RendererName(per_game ? game : nullptr);
+  const bool supports_hdr = renderer == "Vulkan";
   std::vector<AAChoice> aa_choices{{1, false, std::string(m_localization.Translate("None"))}};
-  const std::vector<u32>& aa_modes = g_backend_info.AAModes;
-  for (const u32 samples : aa_modes)
+  for (const bool ssaa : {false, true})
   {
-    if (samples > 1)
-      aa_choices.push_back({samples, false, std::to_string(samples) + "x MSAA"});
-  }
-  if (g_backend_info.bSupportsSSAA)
-  {
-    for (const u32 samples : aa_modes)
-    {
-      if (samples > 1)
-        aa_choices.push_back({samples, true, std::to_string(samples) + "x SSAA"});
-    }
+    for (u32 samples = 2; samples <= (renderer == "Deko3D" ? 4U : 8U); samples *= 2)
+      aa_choices.push_back({samples, ssaa, std::to_string(samples) + (ssaa ? "x SSAA" : "x MSAA")});
   }
 
   struct FilteringChoice
@@ -8734,12 +8235,12 @@ void Launcher::GraphicsEnhancementsSettings(bool per_game, Game* game)
             shader_iterator == post_shader_values.end() ?
                 shader :
                 post_shader_labels[shader_iterator - post_shader_values.begin()];
-        const auto local_display_gamma = get("GFX.ColorCorrection", "SDRDisplayGammaSRGB");
+        const auto local_display_gamma = get("Graphics.ColorCorrection", "SDRDisplayGammaSRGB");
         const bool display_srgb =
             parse_bool(local_display_gamma, Config::Get(Config::GFX_CC_SDR_DISPLAY_GAMMA_SRGB));
-        const bool correct_color = effective_bool("GFX.ColorCorrection", "CorrectColorSpace",
+        const bool correct_color = effective_bool("Graphics.ColorCorrection", "CorrectColorSpace",
                                                   Config::Get(Config::GFX_CC_CORRECT_COLOR_SPACE));
-        const bool correct_gamma = effective_bool("GFX.ColorCorrection", "CorrectGamma",
+        const bool correct_gamma = effective_bool("Graphics.ColorCorrection", "CorrectGamma",
                                                   Config::Get(Config::GFX_CC_CORRECT_GAMMA));
         const bool hdr_enabled = effective_bool("Video_Enhancements", "HDROutput",
                                                 Config::Get(Config::GFX_ENHANCE_HDR_OUTPUT));
@@ -8748,24 +8249,21 @@ void Launcher::GraphicsEnhancementsSettings(bool per_game, Game* game)
         const auto local_stereo = get("Video_Stereoscopy", "StereoMode");
         const int stereo_mode =
             std::clamp(local_stereo ? std::atoi(local_stereo->c_str()) : global_stereo, 0, 5);
-        const bool stereo_active = g_backend_info.bSupportsGeometryShaders && stereo_mode != 0;
+        const bool stereo_active = stereo_mode != 0;
         const bool full_resolution_available =
             stereo_active && (stereo_mode == static_cast<int>(StereoMode::SideBySide) ||
                               stereo_mode == static_cast<int>(StereoMode::TopAndBottom));
 
         std::vector<Row> rows{
-            {"Anti-aliasing", aa, aa_choices.size() > 1},
+            {"Anti-aliasing", aa},
             {"Texture filtering",
              fast_sampling ? std::string(FILTERING_CHOICES[filter_index].label) :
                              "Disabled by Manual Texture Sampling",
              fast_sampling},
-            {"Output resampling",
-             choice_label("Video_Enhancements", "OutputResampling", global_resampling,
-                          RESAMPLING_LABELS),
-             g_backend_info.bSupportsPostProcessing},
+            {"Output resampling", choice_label("Video_Enhancements", "OutputResampling",
+                                               global_resampling, RESAMPLING_LABELS)},
             {.label = "Post-processing effect",
              .value = shader_label.empty() ? std::string("Off") : shader_label,
-             .enabled = g_backend_info.bSupportsPostProcessing,
              .plain_value = true},
             {"Scaled EFB copy", bool_label("Video_Hacks", "EFBScaledCopy",
                                            Config::Get(Config::GFX_HACK_COPY_EFB_SCALED))},
@@ -8783,46 +8281,37 @@ void Launcher::GraphicsEnhancementsSettings(bool per_game, Game* game)
             {"Arbitrary mipmap detection",
              bool_label("Video_Enhancements", "ArbitraryMipmapDetection",
                         Config::Get(Config::GFX_ENHANCE_ARBITRARY_MIPMAP_DETECTION))},
-            {"Correct color space",
-             bool_label("GFX.ColorCorrection", "CorrectColorSpace",
-                        Config::Get(Config::GFX_CC_CORRECT_COLOR_SPACE)),
-             g_backend_info.bSupportsPostProcessing},
+            {"Correct color space", bool_label("Graphics.ColorCorrection", "CorrectColorSpace",
+                                               Config::Get(Config::GFX_CC_CORRECT_COLOR_SPACE))},
             {"Game color space",
-             choice_label("GFX.ColorCorrection", "GameColorSpace",
+             choice_label("Graphics.ColorCorrection", "GameColorSpace",
                           static_cast<int>(Config::Get(Config::GFX_CC_GAME_COLOR_SPACE)),
                           COLOR_SPACE_LABELS),
-             g_backend_info.bSupportsPostProcessing && correct_color},
-            {"Correct SDR gamma",
-             bool_label("GFX.ColorCorrection", "CorrectGamma",
-                        Config::Get(Config::GFX_CC_CORRECT_GAMMA)),
-             g_backend_info.bSupportsPostProcessing},
-            {"Game gamma",
-             float_label("GFX.ColorCorrection", "GameGamma", Config::Get(Config::GFX_CC_GAME_GAMMA),
-                         2),
-             g_backend_info.bSupportsPostProcessing},
-            {"Display gamma", std::string(display_srgb ? "sRGB" : "Custom"),
-             g_backend_info.bSupportsPostProcessing && correct_gamma},
+             correct_color},
+            {"Correct SDR gamma", bool_label("Graphics.ColorCorrection", "CorrectGamma",
+                                             Config::Get(Config::GFX_CC_CORRECT_GAMMA))},
+            {"Game gamma", float_label("Graphics.ColorCorrection", "GameGamma",
+                                       Config::Get(Config::GFX_CC_GAME_GAMMA), 2)},
+            {"Display gamma", std::string(display_srgb ? "sRGB" : "Custom"), correct_gamma},
             {"Custom display gamma",
-             float_label("GFX.ColorCorrection", "SDRDisplayCustomGamma",
+             float_label("Graphics.ColorCorrection", "SDRDisplayCustomGamma",
                          Config::Get(Config::GFX_CC_SDR_DISPLAY_CUSTOM_GAMMA), 2),
-             g_backend_info.bSupportsPostProcessing && correct_gamma && !display_srgb},
+             correct_gamma && !display_srgb},
         };
         rows.push_back({"HDR post-processing",
-                        g_backend_info.bSupportsHDROutput ?
-                            bool_label("Video_Enhancements", "HDROutput",
-                                       Config::Get(Config::GFX_ENHANCE_HDR_OUTPUT)) :
-                            "Unsupported by Switch Vulkan",
-                        g_backend_info.bSupportsHDROutput});
+                        supports_hdr ? bool_label("Video_Enhancements", "HDROutput",
+                                                  Config::Get(Config::GFX_ENHANCE_HDR_OUTPUT)) :
+                                       "Only with the Vulkan renderer",
+                        supports_hdr});
         rows.push_back({"HDR paper white",
-                        float_label("GFX.ColorCorrection", "HDRPaperWhiteNits",
+                        float_label("Graphics.ColorCorrection", "HDRPaperWhiteNits",
                                     Config::Get(Config::GFX_CC_HDR_PAPER_WHITE_NITS), 1) +
                             " nits",
-                        g_backend_info.bSupportsHDROutput && hdr_enabled});
+                        supports_hdr && hdr_enabled});
         rows.push_back(
             {.label = "Stereoscopic 3D mode",
              .value = choice_label("Video_Stereoscopy", "StereoMode", global_stereo,
                                    STEREO_MODE_LABELS),
-             .enabled = g_backend_info.bSupportsGeometryShaders,
              .plain_value = true});
         rows.push_back({"Stereoscopic depth",
                         float_label("Video_Stereoscopy", "StereoDepth",
@@ -8986,11 +8475,6 @@ void Launcher::GraphicsEnhancementsSettings(bool per_game, Game* game)
           static constexpr std::array<std::string_view, 7> KEYS = {
               "EFBScaledCopy",  "EnablePixelLighting", "wideScreenHack",          "DisableFog",
               "ForceTrueColor", "DisableCopyFilter",   "ArbitraryMipmapDetection"};
-          static constexpr std::array<std::string_view, 7> TITLES = {
-              "Scaled EFB copy",           "Per-pixel lighting",
-              "Widescreen hack",           "Disable fog",
-              "Force 24-bit color",        "Disable copy filter",
-              "Arbitrary mipmap detection"};
           const std::array<const Config::Info<bool>*, 7> infos = {
               &Config::GFX_HACK_COPY_EFB_SCALED,
               &Config::GFX_ENABLE_PIXEL_LIGHTING,
@@ -9002,7 +8486,7 @@ void Launcher::GraphicsEnhancementsSettings(bool per_game, Game* game)
           const int item = index - 4;
           const bool global = Config::Get(*infos[item]);
           if (per_game)
-            EditPerGameBool(*game, TITLES[item], SECTIONS[item], KEYS[item], global, delta);
+            TogglePerGameBool(*game, SECTIONS[item], KEYS[item], global);
           else
           {
             Config::SetBase(*infos[item], !global);
@@ -9017,7 +8501,7 @@ void Launcher::GraphicsEnhancementsSettings(bool per_game, Game* game)
           const std::string_view key = color_space ? "CorrectColorSpace" : "CorrectGamma";
           const bool global = Config::Get(info);
           if (per_game)
-            EditPerGameBool(*game, key, "GFX.ColorCorrection", key, global, delta);
+            TogglePerGameBool(*game, "Graphics.ColorCorrection", key, global);
           else
           {
             Config::SetBase(info, !global);
@@ -9028,7 +8512,7 @@ void Launcher::GraphicsEnhancementsSettings(bool per_game, Game* game)
         {
           const int global =
               std::clamp(static_cast<int>(Config::Get(Config::GFX_CC_GAME_COLOR_SPACE)), 0, 2);
-          const auto local = get("GFX.ColorCorrection", "GameColorSpace");
+          const auto local = get("Graphics.ColorCorrection", "GameColorSpace");
           int selected = std::clamp(local ? std::atoi(local->c_str()) : global, 0, 2);
           std::vector<std::string> choices;
           for (const auto label : COLOR_SPACE_LABELS)
@@ -9042,7 +8526,7 @@ void Launcher::GraphicsEnhancementsSettings(bool per_game, Game* game)
           if (per_game && selected == previous)
             return false;
           if (per_game)
-            SetGameSetting(*game, "GFX.ColorCorrection", "GameColorSpace",
+            SetGameSetting(*game, "Graphics.ColorCorrection", "GameColorSpace",
                            std::to_string(selected));
           else
           {
@@ -9052,15 +8536,14 @@ void Launcher::GraphicsEnhancementsSettings(bool per_game, Game* game)
           }
         }
         else if (index == 14)
-          edit_float("Game gamma", "GFX.ColorCorrection", "GameGamma", Config::GFX_CC_GAME_GAMMA,
-                     Config::GFX_CC_GAME_GAMMA_MIN, Config::GFX_CC_GAME_GAMMA_MAX,
-                     GAME_GAMMA_PRESETS, 2, {}, delta);
+          edit_float("Game gamma", "Graphics.ColorCorrection", "GameGamma",
+                     Config::GFX_CC_GAME_GAMMA, Config::GFX_CC_GAME_GAMMA_MIN,
+                     Config::GFX_CC_GAME_GAMMA_MAX, GAME_GAMMA_PRESETS, 2, {}, delta);
         else if (index == 15)
         {
           const bool global = Config::Get(Config::GFX_CC_SDR_DISPLAY_GAMMA_SRGB);
           if (per_game)
-            EditPerGameBool(*game, "Display gamma", "GFX.ColorCorrection", "SDRDisplayGammaSRGB",
-                            global, delta, "sRGB", "Custom");
+            TogglePerGameBool(*game, "Graphics.ColorCorrection", "SDRDisplayGammaSRGB", global);
           else
           {
             Config::SetBase(Config::GFX_CC_SDR_DISPLAY_GAMMA_SRGB, !global);
@@ -9068,15 +8551,14 @@ void Launcher::GraphicsEnhancementsSettings(bool per_game, Game* game)
           }
         }
         else if (index == 16)
-          edit_float("Custom display gamma", "GFX.ColorCorrection", "SDRDisplayCustomGamma",
+          edit_float("Custom display gamma", "Graphics.ColorCorrection", "SDRDisplayCustomGamma",
                      Config::GFX_CC_SDR_DISPLAY_CUSTOM_GAMMA, Config::GFX_CC_DISPLAY_GAMMA_MIN,
                      Config::GFX_CC_DISPLAY_GAMMA_MAX, DISPLAY_GAMMA_PRESETS, 2, {}, delta);
         else if (index == 17)
         {
           const bool global = Config::Get(Config::GFX_ENHANCE_HDR_OUTPUT);
           if (per_game)
-            EditPerGameBool(*game, "HDR post-processing", "Video_Enhancements", "HDROutput", global,
-                            delta);
+            TogglePerGameBool(*game, "Video_Enhancements", "HDROutput", global);
           else
           {
             Config::SetBase(Config::GFX_ENHANCE_HDR_OUTPUT, !global);
@@ -9084,7 +8566,7 @@ void Launcher::GraphicsEnhancementsSettings(bool per_game, Game* game)
           }
         }
         else if (index == 18)
-          edit_float("HDR paper white", "GFX.ColorCorrection", "HDRPaperWhiteNits",
+          edit_float("HDR paper white", "Graphics.ColorCorrection", "HDRPaperWhiteNits",
                      Config::GFX_CC_HDR_PAPER_WHITE_NITS, Config::GFX_CC_HDR_PAPER_WHITE_NITS_MIN,
                      Config::GFX_CC_HDR_PAPER_WHITE_NITS_MAX, HDR_PAPER_WHITE_PRESETS, 0, " nits",
                      delta);
@@ -9131,8 +8613,7 @@ void Launcher::GraphicsEnhancementsSettings(bool per_game, Game* game)
           const std::string_view key = swap ? "StereoSwapEyes" : "StereoPerEyeResolutionFull";
           const bool global = Config::Get(info);
           if (per_game)
-            EditPerGameBool(*game, swap ? "Swap stereo eyes" : "Full resolution per eye",
-                            "Video_Stereoscopy", key, global, delta);
+            TogglePerGameBool(*game, "Video_Stereoscopy", key, global);
           else
           {
             Config::SetBase(info, !global);
@@ -9159,13 +8640,13 @@ void Launcher::GraphicsEnhancementsSettings(bool per_game, Game* game)
           else
           {
             static constexpr std::array<std::string_view, 22> sections = {
-                "Video_Enhancements",  "Video_Enhancements",  "Video_Hacks",
-                "Video_Settings",      "Video_Settings",      "Video_Settings",
-                "Video_Enhancements",  "Video_Enhancements",  "Video_Enhancements",
-                "GFX.ColorCorrection", "GFX.ColorCorrection", "GFX.ColorCorrection",
-                "GFX.ColorCorrection", "GFX.ColorCorrection", "GFX.ColorCorrection",
-                "Video_Enhancements",  "GFX.ColorCorrection", "Video_Stereoscopy",
-                "Video_Stereoscopy",   "Video_Stereoscopy",   "Video_Stereoscopy",
+                "Video_Enhancements",       "Video_Enhancements",       "Video_Hacks",
+                "Video_Settings",           "Video_Settings",           "Video_Settings",
+                "Video_Enhancements",       "Video_Enhancements",       "Video_Enhancements",
+                "Graphics.ColorCorrection", "Graphics.ColorCorrection", "Graphics.ColorCorrection",
+                "Graphics.ColorCorrection", "Graphics.ColorCorrection", "Graphics.ColorCorrection",
+                "Video_Enhancements",       "Graphics.ColorCorrection", "Video_Stereoscopy",
+                "Video_Stereoscopy",        "Video_Stereoscopy",        "Video_Stereoscopy",
                 "Video_Stereoscopy"};
             static constexpr std::array<std::string_view, 22> keys = {"OutputResampling",
                                                                       "PostProcessingShader",
@@ -9318,16 +8799,19 @@ void Launcher::GraphicsHacksSettings(bool per_game, Game* game)
     const bool value = config_value(setting);
     return setting.inverted ? !value : value;
   };
+  // How many samples of a texture tell that it has changed: the fewer, the faster, but 0 are all.
+  const auto texture_accuracy = [&](int samples) {
+    return samples == 0   ? Tr("Safe (0)") :
+           samples == 512 ? Tr("Medium (512)") :
+           samples == 128 ? Tr("Fast (128)") :
+                            Tr("Custom") + " (" + std::to_string(samples) + ")";
+  };
   const auto accuracy_label = [&] {
     const auto local = get("Video_Settings", "SafeTextureCacheColorSamples");
     const int value = std::clamp(local ? std::atoi(local->c_str()) :
                                          Config::Get(Config::GFX_SAFE_TEXTURE_CACHE_COLOR_SAMPLES),
                                  0, 512);
-    std::string label = value == 0   ? "Safe (0)" :
-                        value == 128 ? "Default (128)" :
-                        value == 512 ? "Fast (512)" :
-                                       "Custom (" + std::to_string(value) + ")";
-    return label;
+    return texture_accuracy(value);
   };
 
   RunRows(
@@ -9353,17 +8837,16 @@ void Launcher::GraphicsHacksSettings(bool per_game, Game* game)
                               std::string(shown_value(setting) ? "On" : "Off"),
                           enabled});
         }
-        rows.push_back({"Texture cache accuracy", accuracy_label()});
+        rows.push_back(
+            {"Texture cache accuracy", accuracy_label(), true, false, true, true, false});
         for (int index = 5; index < static_cast<int>(SETTINGS.size()); ++index)
         {
           const HackSetting& setting = SETTINGS[index];
           bool enabled = true;
           if (index == 5)
-            enabled = g_backend_info.bSupportsGPUTextureDecoding && !arbitrary_mipmap;
+            enabled = RendererName(per_game ? game : nullptr) != "Deko3D" && !arbitrary_mipmap;
           else if (index == 8)
             enabled = !immediate_xfb && !vi_skip;
-          else if (index == 10)
-            enabled = g_backend_info.bSupportsBBox;
           std::string value;
           if (per_game)
           {
@@ -9391,28 +8874,15 @@ void Launcher::GraphicsHacksSettings(bool per_game, Game* game)
                                  0, 512);
           const int global =
               std::clamp(Config::Get(Config::GFX_SAFE_TEXTURE_CACHE_COLOR_SAMPLES), 0, 512);
-          std::vector<int> values{0, 128, 512};
-          if (!std::ranges::contains(values, value))
+          std::vector<int> values{0, 512, 128};
+          for (const int other : {value, global})
           {
-            values.push_back(value);
-            std::ranges::sort(values);
+            if (!std::ranges::contains(values, other))
+              values.push_back(other);
           }
-          if (!std::ranges::contains(values, global))
-          {
-            values.push_back(global);
-            std::ranges::sort(values);
-          }
-          const auto format = [&](int samples) {
-            return samples == 0   ? std::string{m_localization.Translate("Safe (0)")} :
-                   samples == 128 ? std::string{m_localization.Translate("Default (128)")} :
-                   samples == 512 ? std::string{m_localization.Translate("Fast (512)")} :
-                                    std::string(m_localization.Translate("Custom")) + " (" +
-                                        std::to_string(samples) + ")";
-          };
           std::vector<std::string> choices;
-          choices.reserve(values.size());
           for (const int samples : values)
-            choices.push_back(format(samples));
+            choices.push_back(texture_accuracy(samples));
           int selected = static_cast<int>(std::ranges::find(values, value) - values.begin());
           const int previous = selected;
           if (delta == 0)
@@ -9441,8 +8911,7 @@ void Launcher::GraphicsHacksSettings(bool per_game, Game* game)
         const bool global = global_value(setting);
         if (per_game)
         {
-          EditPerGameBool(*game, setting.label, setting.section, setting.key, global, delta, "On",
-                          "Off", setting.inverted);
+          TogglePerGameBool(*game, setting.section, setting.key, global);
         }
         else if (setting.info == &Config::GFX_HACK_VI_SKIP)
         {
@@ -9499,7 +8968,6 @@ void Launcher::AudioSettings(bool per_game, Game* game)
 {
   static constexpr std::array<int, 11> VOLUME_PRESETS = {0,  10, 20, 30, 40, 50,
                                                          60, 70, 80, 90, 100};
-  static constexpr std::array<int, 10> LATENCY_PRESETS = {0, 10, 20, 30, 40, 60, 80, 100, 150, 200};
   static constexpr std::array<int, 13> BUFFER_PRESETS = {16,  24,  32,  48,  64,  80, 96,
                                                          128, 160, 192, 256, 384, 512};
   const auto get = [&](std::string_view section, std::string_view key) {
@@ -9574,9 +9042,6 @@ void Launcher::AudioSettings(bool per_game, Game* game)
             {"DSP emulation", bool_label("Core", "DSPHLE", Config::Get(Config::MAIN_DSP_HLE),
                                          "HLE (recommended)", "LLE")});
         rows.push_back(
-            {"Audio latency",
-             int_label("Core", "AudioLatency", Config::Get(Config::MAIN_AUDIO_LATENCY), " ms")});
-        rows.push_back(
             {"Audio buffer size", int_label("Core", "AudioBufferSize",
                                             Config::Get(Config::MAIN_AUDIO_BUFFER_SIZE), " ms")});
         rows.push_back({"Fill audio gaps",
@@ -9599,8 +9064,7 @@ void Launcher::AudioSettings(bool per_game, Game* game)
         {
           const bool global = Config::Get(Config::MAIN_DSP_HLE);
           if (per_game)
-            EditPerGameBool(*game, "DSP emulation", "Core", "DSPHLE", global, delta,
-                            "HLE (recommended)", "LLE");
+            TogglePerGameBool(*game, "Core", "DSPHLE", global);
           else
           {
             Config::SetBase(Config::MAIN_DSP_HLE, !global);
@@ -9608,9 +9072,6 @@ void Launcher::AudioSettings(bool per_game, Game* game)
           }
         }
         else if (index == 2)
-          edit_integer("Audio latency", "Core", "AudioLatency", Config::MAIN_AUDIO_LATENCY,
-                       LATENCY_PRESETS, " ms", delta);
-        else if (index == 3)
           edit_integer("Audio buffer size", "Core", "AudioBufferSize",
                        Config::MAIN_AUDIO_BUFFER_SIZE, BUFFER_PRESETS, " ms", delta);
         else
@@ -9621,14 +9082,11 @@ void Launcher::AudioSettings(bool per_game, Game* game)
           const std::array<const Config::Info<bool>*, 3> infos = {
               &Config::MAIN_AUDIO_FILL_GAPS, &Config::MAIN_AUDIO_PRESERVE_PITCH,
               &Config::MAIN_AUDIO_MUTE_ON_DISABLED_SPEED_LIMIT};
-          const int boolean_index = index - 4;
+          const int boolean_index = index - 3;
           const bool global = Config::Get(*infos[boolean_index]);
           if (per_game)
           {
-            static constexpr std::array<std::string_view, 3> titles = {
-                "Fill audio gaps", "Preserve pitch", "Mute when disabling speed limit"};
-            EditPerGameBool(*game, titles[boolean_index], sections[boolean_index],
-                            keys[boolean_index], global, delta, "On", "Off");
+            TogglePerGameBool(*game, sections[boolean_index], keys[boolean_index], global);
           }
           else
           {
@@ -9639,11 +9097,10 @@ void Launcher::AudioSettings(bool per_game, Game* game)
         return false;
       },
       [&](int index) {
-        static constexpr std::array<std::string_view, 7> sections = {"DSP",  "Core", "Core", "Core",
+        static constexpr std::array<std::string_view, 6> sections = {"DSP",  "Core", "Core",
                                                                      "Core", "Core", "DSP"};
-        static constexpr std::array<std::string_view, 7> keys = {"Volume",
+        static constexpr std::array<std::string_view, 6> keys = {"Volume",
                                                                  "DSPHLE",
-                                                                 "AudioLatency",
                                                                  "AudioBufferSize",
                                                                  "AudioFillGaps",
                                                                  "AudioPreservePitch",
@@ -9664,18 +9121,15 @@ void Launcher::AudioSettings(bool per_game, Game* game)
           ResetConfigSetting(Config::MAIN_DSP_HLE);
           break;
         case 2:
-          ResetConfigSetting(Config::MAIN_AUDIO_LATENCY);
-          break;
-        case 3:
           ResetConfigSetting(Config::MAIN_AUDIO_BUFFER_SIZE);
           break;
-        case 4:
+        case 3:
           ResetConfigSetting(Config::MAIN_AUDIO_FILL_GAPS);
           break;
-        case 5:
+        case 4:
           ResetConfigSetting(Config::MAIN_AUDIO_PRESERVE_PITCH);
           break;
-        case 6:
+        case 5:
           ResetConfigSetting(Config::MAIN_AUDIO_MUTE_ON_DISABLED_SPEED_LIMIT);
           break;
         }
@@ -9693,8 +9147,7 @@ void Launcher::ChooseDefaultIso(Game* game)
       (game ? GetGameSetting(*game, "Core", "DefaultISO") : std::nullopt)
           .value_or(Config::Get(Config::MAIN_DEFAULT_ISO));
   std::string path;
-  const int choice =
-      Dropdown("Default ISO", {"None", "Choose a disc image"}, configured.empty() ? 0 : 1);
+  const int choice = Dropdown("Default ISO", {"None", "Choose a disc image"}, -1);
   if (choice < 0 || (choice == 0 && configured.empty()))
     return;
   if (choice == 1)
@@ -9865,9 +9318,7 @@ void Launcher::ConsoleSettings(bool per_game, Game* game)
           const int item = index - 2;
           if (per_game)
           {
-            static constexpr std::array<std::string_view, 3> titles = {"Wii widescreen",
-                                                                       "Progressive scan", "PAL60"};
-            EditPerGameBool(*game, titles[item], sections[item], keys[item], globals[item], delta);
+            TogglePerGameBool(*game, sections[item], keys[item], globals[item]);
           }
           else if (item == 0)
             Config::SetBase(Config::SYSCONF_WIDESCREEN, !globals[item]);
@@ -9943,6 +9394,7 @@ void Launcher::ConsoleSettings(bool per_game, Game* game)
 
 void Launcher::SkylanderSettings()
 {
+  File::CreateDirs(Skylanders::CollectionDirectory());
   if (const auto error = Skylanders::Refresh(); !error.empty())
     Toast(error);
   RunRows(
@@ -10336,9 +9788,26 @@ void Launcher::GameCubeSlotSettings(int slot_number)
     return configured.empty() ? std::string(m_localization.Translate("Default: ")) + resolved :
                                 configured;
   };
+  // Dolphin uses one card or folder per region, and puts the region into the name.
+  const auto regional_name = [&](const std::string& path, bool folder) {
+    std::string names;
+    for (const DiscIO::Region region :
+         {DiscIO::Region::NTSC_U, DiscIO::Region::PAL, DiscIO::Region::NTSC_J})
+    {
+      const std::string used = folder ? Config::GetGCIFolderPath(path, slot, region) :
+                                        Config::GetMemcardPath(path, slot, region);
+      if (used == path)
+        return true;
+      names += (names.empty() ? "" : "\n") + FileName(used);
+    }
+    RenderMessage("Rename it first",
+                  std::array<std::string, 2>{
+                      Tr("Its name has to contain the region of the saves, like this:"), names});
+    return false;
+  };
   const auto choose_path = [&](const Config::Info<std::string>& info, bool folder,
-                               std::span<const std::string_view> extensions,
-                               std::string_view title) {
+                               std::span<const std::string_view> extensions, std::string_view title,
+                               bool regional = false) {
     const std::string configured = Config::Get(info);
     const int choice = Dropdown(title, {"Use Dolphin default", "Choose custom path"}, -1);
     if (choice == 0)
@@ -10352,7 +9821,7 @@ void Launcher::GameCubeSlotSettings(int slot_number)
     const std::string start =
         configured.empty() ? std::string{} : (folder ? configured : ParentPath(configured));
     const std::string selected = FileBrowser(start, folder, !folder, false, extensions, title);
-    if (!selected.empty())
+    if (!selected.empty() && (!regional || regional_name(selected, folder)))
     {
       Config::SetBase(info, selected);
       MarkConfigDirty();
@@ -10400,11 +9869,11 @@ void Launcher::GameCubeSlotSettings(int slot_number)
         {
           static constexpr std::array<std::string_view, 2> extensions = {".raw", ".gcp"};
           choose_path(Config::GetInfoForMemcardPath(slot), false, extensions,
-                      slot_name + " memory card");
+                      slot_name + " memory card", true);
         }
         else if (device == EXIDeviceType::MemoryCardFolder)
         {
-          choose_path(Config::GetInfoForGCIPath(slot), true, {}, slot_name + " GCI folder");
+          choose_path(Config::GetInfoForGCIPath(slot), true, {}, slot_name + " GCI folder", true);
         }
         else if (device == EXIDeviceType::AGP)
         {
@@ -10603,9 +10072,9 @@ std::vector<InputBinding> Launcher::GetControllerBindings(bool wii, std::string_
     add("Nunchuk Stick Down", "Nunchuk/Stick/Down", "`Y0-`");
     add("Nunchuk Stick Left", "Nunchuk/Stick/Left", "`X0-`");
     add("Nunchuk Stick Right", "Nunchuk/Stick/Right", "`X0+`");
-    add("Nunchuk Shake X", "Nunchuk/Shake/X", "`R3`");
-    add("Nunchuk Shake Y", "Nunchuk/Shake/Y", "`R3`");
-    add("Nunchuk Shake Z", "Nunchuk/Shake/Z", "`R3`");
+    add("Nunchuk Shake X", "Nunchuk/Shake/X", "");
+    add("Nunchuk Shake Y", "Nunchuk/Shake/Y", "");
+    add("Nunchuk Shake Z", "Nunchuk/Shake/Z", "");
     add("Nunchuk Tilt Forward", "Nunchuk/Tilt/Forward", "");
     add("Nunchuk Tilt Backward", "Nunchuk/Tilt/Backward", "");
     add("Nunchuk Tilt Left", "Nunchuk/Tilt/Left", "");
@@ -10796,44 +10265,47 @@ std::optional<std::string> Launcher::CaptureControllerInput(const InputBinding& 
                                                             std::string_view current)
 {
   const auto [box, clear, cancel] = CaptureRects();
-  while (BeginFrame())
-  {
-    SDL_GameControllerUpdate();
-    bool held = false;
-    if (m_controller && SDL_GameControllerGetAttached(m_controller))
+  // Until every control is released. False when the user has cancelled.
+  const auto wait_for_release = [&] {
+    while (BeginFrame())
     {
-      for (int button = 0; button < SDL_CONTROLLER_BUTTON_MAX; ++button)
+      SDL_Event event{};
+      while (PollEvent(&event))
+      {
+        int touch_x = 0;
+        int touch_y = 0;
+        if (FeedTouch(event, &touch_x, &touch_y) == TouchKind::Tap &&
+            ui::Contains(cancel, static_cast<float>(touch_x), static_cast<float>(touch_y)))
+          return false;
+        if (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_ESCAPE)
+          return false;
+      }
+      bool held = false;
+      for (int button = 0; m_controller && button < SDL_CONTROLLER_BUTTON_MAX; ++button)
         held |= SDL_GameControllerGetButton(m_controller,
                                             static_cast<SDL_GameControllerButton>(button)) != 0;
-      for (int axis = 0; axis < SDL_CONTROLLER_AXIS_MAX; ++axis)
+      for (int axis = 0; m_controller && axis < SDL_CONTROLLER_AXIS_MAX; ++axis)
         held |= std::abs(static_cast<int>(SDL_GameControllerGetAxis(
                     m_controller, static_cast<SDL_GameControllerAxis>(axis)))) > 16000;
+      if (!held)
+        return true;
+      RenderControllerCapture(binding, position, count, true, current);
+      WaitForNextFrame();
     }
-    SDL_Event event{};
-    while (PollEvent(&event))
-    {
-      int touch_x = 0;
-      int touch_y = 0;
-      if (FeedTouch(event, &touch_x, &touch_y) == TouchKind::Tap &&
-          ui::Contains(cancel, static_cast<float>(touch_x), static_cast<float>(touch_y)))
-        return std::nullopt;
-      if (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_ESCAPE)
-        return std::nullopt;
-    }
-    if (!held)
-      break;
-    RenderControllerCapture(binding, position, count, true, current);
-    WaitForNextFrame();
-  }
+    return false;
+  };
+  if (!wait_for_release())
+    return std::nullopt;
 
   int held_special = -1;
   Uint32 held_since = 0;
-  while (BeginFrame())
+  std::optional<std::string> assigned;
+  while (!assigned && BeginFrame())
   {
-    if (!m_controller || !SDL_GameControllerGetAttached(m_controller))
+    if (!m_controller)
       return std::nullopt;
     SDL_Event event{};
-    while (PollEvent(&event))
+    while (!assigned && PollEvent(&event))
     {
       int touch_x = 0;
       int touch_y = 0;
@@ -10845,7 +10317,8 @@ std::optional<std::string> Launcher::CaptureControllerInput(const InputBinding& 
         if (ui::Contains(cancel, static_cast<float>(touch_x), static_cast<float>(touch_y)))
           return std::nullopt;
       }
-      if (event.type == SDL_CONTROLLERBUTTONDOWN)
+      // (a press that isn't a press: PollEvent's, for the stick)
+      if (event.type == SDL_CONTROLLERBUTTONDOWN && event.cbutton.state == SDL_PRESSED)
       {
         if (event.cbutton.button == SDL_CONTROLLER_BUTTON_START ||
             event.cbutton.button == SDL_CONTROLLER_BUTTON_BACK)
@@ -10853,9 +10326,9 @@ std::optional<std::string> Launcher::CaptureControllerInput(const InputBinding& 
           held_special = event.cbutton.button;
           held_since = SDL_GetTicks();
         }
-        else if (const auto expression = SwitchExpressionForButton(event.cbutton.button))
+        else
         {
-          return expression;
+          assigned = SwitchExpressionForButton(event.cbutton.button);
         }
       }
       else if (event.type == SDL_CONTROLLERBUTTONUP && event.cbutton.button == held_special)
@@ -10864,8 +10337,7 @@ std::optional<std::string> Launcher::CaptureControllerInput(const InputBinding& 
       }
       else if (event.type == SDL_CONTROLLERAXISMOTION)
       {
-        if (const auto expression = SwitchExpressionForAxis(event.caxis.axis, event.caxis.value))
-          return expression;
+        assigned = SwitchExpressionForAxis(event.caxis.axis, event.caxis.value);
       }
       else if (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_ESCAPE)
       {
@@ -10875,8 +10347,7 @@ std::optional<std::string> Launcher::CaptureControllerInput(const InputBinding& 
     std::string status;
     if (held_special >= 0)
     {
-      const Uint32 held_for = SDL_GetTicks() - held_since;
-      if (held_for >= 800)
+      if (SDL_GetTicks() - held_since >= 800)
       {
         if (held_special == SDL_CONTROLLER_BUTTON_START)
           return std::string{};
@@ -10885,10 +10356,13 @@ std::optional<std::string> Launcher::CaptureControllerInput(const InputBinding& 
       status = held_special == SDL_CONTROLLER_BUTTON_START ? "Keep holding Plus to clear" :
                                                              "Keep holding Minus to cancel";
     }
-    RenderControllerCapture(binding, position, count, false, current, status);
-    WaitForNextFrame();
+    RenderControllerCapture(binding, position, count, assigned.has_value(), current, status);
+    WaitForNextFrame(held_special >= 0);
   }
-  return std::nullopt;
+  // A stick would move the cursor of the page.
+  if (assigned)
+    wait_for_release();
+  return assigned;
 }
 
 void Launcher::ControllerMappingSettings(bool wii, int port, bool per_game, Game* game,
@@ -10900,16 +10374,8 @@ void Launcher::ControllerMappingSettings(bool wii, int port, bool per_game, Game
       wii ? ReadControllerValue(shown_target, "Extension", "Nunchuk") : std::string{};
   const std::vector<InputBinding> bindings =
       GetControllerBindings(wii, extension, extension_only, triforce, orientation_hotkeys);
-  if (bindings.empty())
-  {
-    RenderMessage("Extension mapping",
-                  std::array<std::string, 3>{
-                      "This specialized extension is selected and will be emulated.",
-                      "Its advanced controls can be supplied through a Dolphin profile.",
-                      "Use Profiles to import that mapping, or select a common extension."},
-                  true);
-    return;
-  }
+  // Dolphin only knows defaults for these extensions; choosing another one writes them.
+  const bool has_defaults = !extension_only || extension == "Nunchuk" || extension == "Classic";
   const std::string title = triforce ? "Triforce control mapping" :
                             orientation_hotkeys ? "Orientation hotkeys" :
                             extension_only      ? "Extension mapping" :
@@ -10918,8 +10384,8 @@ void Launcher::ControllerMappingSettings(bool wii, int port, bool per_game, Game
                                          std::string(wii ? "Wii Remote " : "GameCube controller ") +
                                              std::to_string(port + 1);
   const auto read_expression = [&](const InputBinding& binding) {
-    return BindingDisplayName(
-        ReadControllerValue(shown_target, binding.key, binding.default_expression));
+    return BindingDisplayName(ReadControllerValue(
+        shown_target, binding.key, has_defaults ? binding.default_expression : std::string{}));
   };
   const auto assign = [&](int index) {
     if (!m_controller || !SDL_GameControllerGetAttached(m_controller))
@@ -11189,11 +10655,20 @@ void Launcher::WiiMotionSettings(int port, bool per_game, Game* game)
     values.emplace_back("IMUIR/Enabled", enabled ? "True" : "False");
     return WriteControllerValues(GetControllerTarget(true, port, per_game, game, true), values);
   };
+  const auto inherited = [&] {
+    return GetControllerTarget(true, port, per_game, game, false).inherited;
+  };
+  // (made only now: a game's own mapping no longer follows the one of all games)
+  const auto write = [&](std::string_view key, std::string value) {
+    return WriteControllerValue(GetControllerTarget(true, port, per_game, game, true), key, value);
+  };
+  const auto pointer_sensitivity = [&] {
+    const int yaw = std::clamp(read_int("IMUIR/Total Yaw", 70), 10, 180);
+    return std::clamp(7000 / yaw, 40, 200);
+  };
   RunRows(
       "Wii motion & pointer", "Wii Remote " + std::to_string(port + 1),
       [&] {
-        const int total_yaw = std::clamp(read_int("IMUIR/Total Yaw", 70), 10, 180);
-        const int sensitivity = std::clamp(7000 / total_yaw, 40, 200);
         return std::vector<Row>{
             {.label = "Motion controls",
              .value = sensors_enabled() ? "Sensors" : "Off",
@@ -11202,7 +10677,7 @@ void Launcher::WiiMotionSettings(int port, bool per_game, Game* game)
             {"Upright Wii Remote", read_bool("Options/Upright Wiimote", false) ? "On" : "Off"},
             {"Attach MotionPlus", read_bool("Extension/Attach MotionPlus", true) ? "On" : "Off"},
             {"Gyro pointer", read_bool("IMUIR/Enabled", true) ? "On" : "Off"},
-            {"Pointer sensitivity", std::to_string(sensitivity) + "%"},
+            {"Pointer sensitivity", std::to_string(pointer_sensitivity()) + "%"},
             {"Gyro dead zone", std::to_string(read_int("IMUGyroscope/Dead Zone", 2)) + " deg/s"},
             {"Auto-calibration",
              std::to_string(read_int("IMUGyroscope/Calibration Period", 3)) + " s"},
@@ -11224,22 +10699,19 @@ void Launcher::WiiMotionSettings(int port, bool per_game, Game* game)
           return false;
         }
         --index;
-        const ControllerTarget target = GetControllerTarget(true, port, per_game, game, true);
         if (index <= 3)
         {
           static constexpr std::array<std::string_view, 4> keys = {
               "Options/Sideways Wiimote", "Options/Upright Wiimote", "Extension/Attach MotionPlus",
               "IMUIR/Enabled"};
           const bool current = read_bool(keys[index], index == 2 || index == 3);
-          WriteControllerValue(target, keys[index], current ? "False" : "True");
+          write(keys[index], current ? "False" : "True");
         }
         else if (index == 4)
         {
-          const int yaw = std::clamp(read_int("IMUIR/Total Yaw", 70), 10, 180);
-          int sensitivity = std::clamp(7000 / yaw, 40, 200);
-          sensitivity = std::clamp(sensitivity + (delta < 0 ? -5 : 5), 40, 200);
-          WriteControllerValue(target, "IMUIR/Total Yaw",
-                               std::to_string(std::clamp(7000 / sensitivity, 10, 180)));
+          const int sensitivity = std::clamp(pointer_sensitivity() + (delta < 0 ? -5 : 5), 40, 200);
+          // (rounded, or a step down from 200% would end where it started)
+          write("IMUIR/Total Yaw", std::to_string((7000 + sensitivity / 2) / sensitivity));
         }
         else if (index >= 5 && index <= 8)
         {
@@ -11251,12 +10723,12 @@ void Launcher::WiiMotionSettings(int port, bool per_game, Game* game)
           const int item = index - 5;
           int value = read_int(keys[item], defaults[item]);
           value = std::clamp(value + (delta < 0 ? -1 : 1), 0, maxima[item]);
-          WriteControllerValue(target, keys[item], std::to_string(value));
+          write(keys[item], std::to_string(value));
         }
         else if (index == 9)
         {
           const bool current = read_bool("IR/Relative Input", true);
-          WriteControllerValue(target, "IR/Relative Input", current ? "False" : "True");
+          write("IR/Relative Input", current ? "False" : "True");
         }
         else if (index == 10 || index == 11)
         {
@@ -11264,19 +10736,15 @@ void Launcher::WiiMotionSettings(int port, bool per_game, Game* game)
           const int fallback = index == 10 ? 25 : 20;
           int value = std::clamp(read_int(key, fallback), 5, 360);
           value = std::clamp(value + (delta < 0 ? -5 : 5), 5, 360);
-          WriteControllerValue(target, key, std::to_string(value));
+          write(key, std::to_string(value));
         }
         else if (index == 12)
         {
           const InputBinding recenter{"Pointer recenter", "IMUIR/Recenter", "`R3`"};
-          if (delta < 0)
-            WriteControllerValue(target, recenter.key, std::string{});
-          else if (delta > 0)
-            WriteControllerValue(target, recenter.key, recenter.default_expression);
-          else if (const auto expression = CaptureControllerInput(
-                       recenter, 0, 1,
-                       BindingDisplayName(read(recenter.key, recenter.default_expression))))
-            WriteControllerValue(target, recenter.key, *expression);
+          if (const auto expression = CaptureControllerInput(
+                  recenter, 0, 1,
+                  BindingDisplayName(read(recenter.key, recenter.default_expression))))
+            write(recenter.key, *expression);
         }
         else
         {
@@ -11307,13 +10775,15 @@ void Launcher::WiiMotionSettings(int port, bool per_game, Game* game)
         static constexpr std::array<std::string_view, 13> defaults = {
             "False", "False", "True", "True", "70", "2", "3", "1", "0", "True", "25", "20", "`R3`"};
         if (index == 0)
-          return set_sensors(true);
+          return !inherited() && set_sensors(true);
         --index;
         if (index < 0 || index >= static_cast<int>(keys.size()))
           return false;
-        const ControllerTarget target = GetControllerTarget(true, port, per_game, game, true);
-        return WriteControllerValue(target, keys[index], std::string(defaults[index]));
-      });
+        if (inherited())
+          return false;
+        return write(keys[index], std::string(defaults[index]));
+      },
+      [](int index) { return index == 13; });
 }
 
 void Launcher::ControllerPortSettings(bool wii, int port, bool per_game, Game* game)
@@ -11333,6 +10803,9 @@ void Launcher::ControllerPortSettings(bool wii, int port, bool per_game, Game* g
     if (device.starts_with("Switch/") && device.size() > 7 && std::isdigit(device[7]))
       return std::clamp(device[7] - '0', 0, 3);
     return port;
+  };
+  const auto inherited = [&] {
+    return GetControllerTarget(wii, port, per_game, game, false).inherited;
   };
 
   if (!wii)
@@ -11378,7 +10851,7 @@ void Launcher::ControllerPortSettings(bool wii, int port, bool per_game, Game* g
           const bool adapter = effective_type() == SerialInterface::SIDEVICE_WIIU_ADAPTER;
           const bool gba = effective_type() == SerialInterface::SIDEVICE_GC_GBA_EMULATED;
           const bool mapping = !adapter && !gba;
-          return std::vector<Row>{
+          std::vector<Row> rows{
               {"Emulated device", std::string(type_names[type_index()])},
               {"Switch player",
                "Controller " + std::to_string(mapping ? player_number() + 1 : port + 1), mapping},
@@ -11402,16 +10875,18 @@ void Launcher::ControllerPortSettings(bool wii, int port, bool per_game, Game* g
                mapping},
               {"Trigger dead zone", std::to_string(read_int("Triggers/Dead Zone", 0)) + "%",
                mapping},
-              {"Profiles",
-               per_game && GetControllerTarget(false, port, true, game, false).inherited ?
-                   "Global mapping" :
-                   "Load / save",
-               mapping, false, false},
+              {"Profiles", inherited() ? "Global mapping" : "Load / save", mapping, false, false},
               {per_game ? "Reset game mapping" : "Reset Switch defaults",
                per_game ? "Use global mapping" : "This player only", mapping, true, false},
           };
+          // (Joy-Con keep their layout for every game)
+          if (per_game)
+            rows.erase(rows.begin() + 2);
+          return rows;
         },
         [&](int index, int delta) {
+          if (per_game && index >= 2)
+            ++index;
           if (index == 0)
           {
             int selected = type_index();
@@ -11424,6 +10899,8 @@ void Launcher::ControllerPortSettings(bool wii, int port, bool per_game, Game* g
             }
             else
               selected = (selected + (delta < 0 ? -1 : 1) + types.size()) % types.size();
+            if (selected == type_index())
+              return false;
             const std::string key = "PadType" + std::to_string(port);
             if (per_game && game)
               SetGameSetting(*game, "Controls", key,
@@ -11441,8 +10918,9 @@ void Launcher::ControllerPortSettings(bool wii, int port, bool per_game, Game* g
             int selected = player_number();
             selected = delta == 0 ? Dropdown("Physical controller", choices, selected) :
                                     (selected + (delta < 0 ? -1 : 1) + 4) % 4;
-            WriteControllerValue(GetControllerTarget(false, port, per_game, game, true), "Device",
-                                 SwitchControllerDevice(selected));
+            if (selected != player_number())
+              WriteControllerValue(GetControllerTarget(false, port, per_game, game, true), "Device",
+                                   SwitchControllerDevice(selected));
           }
           else if (index == 2)
           {
@@ -11504,6 +10982,8 @@ void Launcher::ControllerPortSettings(bool wii, int port, bool per_game, Game* g
           return false;
         },
         [&](int index) {
+          if (per_game && index >= 2)
+            ++index;
           if (index == 0)
           {
             if (per_game)
@@ -11518,6 +10998,8 @@ void Launcher::ControllerPortSettings(bool wii, int port, bool per_game, Game* g
             MarkConfigDirty();
             return true;
           }
+          if (inherited())
+            return false;
           const ControllerTarget target = GetControllerTarget(false, port, per_game, game, true);
           if (index == 1)
             return WriteControllerValue(target, "Device", SwitchControllerDevice(port));
@@ -11571,7 +11053,7 @@ void Launcher::ControllerPortSettings(bool wii, int port, bool per_game, Game* g
           stick_deadzone = std::to_string(read_int("Nunchuk/Stick/Dead Zone", 0)) + "%";
         else if (extension_values[ext] == "Classic")
           stick_deadzone = std::to_string(read_int("Classic/Left Stick/Dead Zone", 0)) + "%";
-        return std::vector<Row>{
+        std::vector<Row> rows{
             {"Switch player", "Controller " + std::to_string(player_number() + 1)},
             {"Joy-Con layout", std::string(ciface::Switch::GetJoyConLayoutName(
                                    ciface::Switch::GetJoyConLayout(player_number())))},
@@ -11584,16 +11066,17 @@ void Launcher::ControllerPortSettings(bool wii, int port, bool per_game, Game* g
             {"Rumble strength", std::to_string(rumble) + "%"},
             {"Extension stick dead zone", stick_deadzone,
              extension_values[ext] == "Nunchuk" || extension_values[ext] == "Classic"},
-            {"Profiles",
-             per_game && GetControllerTarget(true, port, true, game, false).inherited ?
-                 "Global mapping" :
-                 "Load / save",
-             true, false, false},
+            {"Profiles", inherited() ? "Global mapping" : "Load / save", true, false, false},
             {per_game ? "Reset game mapping" : "Reset Switch defaults",
              per_game ? "Use global mapping" : "This player only", true, true, false},
         };
+        if (per_game)
+          rows.erase(rows.begin() + 1);
+        return rows;
       },
       [&](int index, int delta) {
+        if (per_game && index >= 1)
+          ++index;
         if (index == 0)
         {
           std::vector<std::string> choices{"Switch controller 1", "Switch controller 2",
@@ -11601,8 +11084,9 @@ void Launcher::ControllerPortSettings(bool wii, int port, bool per_game, Game* g
           int selected = player_number();
           selected = delta == 0 ? Dropdown("Physical controller", choices, selected) :
                                   (selected + (delta < 0 ? -1 : 1) + 4) % 4;
-          WriteControllerValue(GetControllerTarget(true, port, per_game, game, true), "Device",
-                               SwitchControllerDevice(selected));
+          if (selected != player_number())
+            WriteControllerValue(GetControllerTarget(true, port, per_game, game, true), "Device",
+                                 SwitchControllerDevice(selected));
         }
         else if (index == 1)
         {
@@ -11632,8 +11116,21 @@ void Launcher::ControllerPortSettings(bool wii, int port, bool per_game, Game* g
           else
             selected = (selected + (delta < 0 ? -1 : 1) + extension_values.size()) %
                        extension_values.size();
-          WriteControllerValue(GetControllerTarget(true, port, per_game, game, true), "Extension",
-                               std::string(extension_values[selected]));
+          if (selected == extension_index())
+            return false;
+          const std::string_view extension = extension_values[selected];
+          const ControllerTarget target = GetControllerTarget(true, port, per_game, game, true);
+          std::vector<std::pair<std::string, std::string>> values{
+              {"Extension", std::string(extension)}};
+          // Dolphin only knows defaults for the Nunchuk and the Classic Controller.
+          if (extension != "Nunchuk" && extension != "Classic")
+          {
+            for (const InputBinding& binding :
+                 GetControllerBindings(true, extension, true, false, false))
+              values.emplace_back(binding.key, ReadControllerValue(target, binding.key,
+                                                                   binding.default_expression));
+          }
+          WriteControllerValues(target, values);
         }
         else if (index == 3)
           ControllerMappingSettings(true, port, per_game, game, false);
@@ -11681,12 +11178,16 @@ void Launcher::ControllerPortSettings(bool wii, int port, bool per_game, Game* g
         return false;
       },
       [&](int index) {
+        if (per_game && index >= 1)
+          ++index;
         if (index == 1)
         {
           ciface::Switch::SetJoyConLayout(player_number(), ciface::Switch::JoyConLayout::Auto);
           MarkConfigDirty();
           return true;
         }
+        if (inherited())
+          return false;
         const ControllerTarget target = GetControllerTarget(true, port, per_game, game, true);
         if (index == 0)
           return WriteControllerValue(target, "Device", SwitchControllerDevice(port));
@@ -11713,7 +11214,7 @@ void Launcher::GameCubeAdapterSettings(int port, bool per_game, Game* game)
 {
   const std::array<const Config::Info<bool>*, 2> settings = {
       &Config::GetInfoForAdapterRumble(port), &Config::GetInfoForSimulateKonga(port)};
-  const std::array<std::string_view, 2> labels = {"Rumble", "Treat as DK Bongos"};
+  static constexpr std::array<std::string_view, 2> labels = {"Rumble", "Treat as DK Bongos"};
   const std::array<std::string, 2> keys = {"AdapterRumble" + std::to_string(port),
                                            "SimulateKonga" + std::to_string(port)};
   RunRows(
@@ -11732,8 +11233,7 @@ void Launcher::GameCubeAdapterSettings(int port, bool per_game, Game* game)
       },
       [&](int index, int delta) {
         if (per_game)
-          EditPerGameBool(*game, labels[index], "Core", keys[index], Config::Get(*settings[index]),
-                          delta);
+          TogglePerGameBool(*game, "Core", keys[index], Config::Get(*settings[index]));
         else
         {
           Config::SetBase(*settings[index], !Config::Get(*settings[index]));
@@ -11765,12 +11265,13 @@ void Launcher::GBASettings()
       "Game Boy Advance link", "GBA N uses Switch controller N; most link games need no cartridge",
       [&] {
         const std::string bios = Config::Get(Config::MAIN_GBA_BIOS_PATH);
-        std::vector<Row> rows{{"GBA BIOS", bios.empty() ? File::GetUserPath(F_GBABIOS_IDX) : bios}};
+        std::vector<Row> rows{{"GBA BIOS", bios.empty() ? File::GetUserPath(F_GBABIOS_IDX) : bios,
+                               true, false, false, true, false}};
         for (int port = 0; port < 4; ++port)
         {
           const std::string rom = Config::Get(Config::MAIN_GBA_ROM_PATHS[port]);
           rows.push_back({"GBA " + std::to_string(port + 1) + " cartridge",
-                          rom.empty() ? "None" : rom, true, false, true, true, !rom.empty()});
+                          rom.empty() ? "None" : rom, true, false, false, true, rom.empty()});
         }
         rows.push_back({"Keep saves next to the cartridge",
                         Config::Get(Config::MAIN_GBA_SAVES_IN_ROM_PATH) ? "On" : "Off"});
@@ -11850,7 +11351,8 @@ void Launcher::GBASettings()
         else
           return false;
         return true;
-      });
+      },
+      [](int index) { return index <= 4; });
 }
 
 void Launcher::ControllerSettings(bool per_game, Game* game)
@@ -12067,7 +11569,9 @@ void Launcher::ControllerSettings(bool per_game, Game* game)
           {
             const int source =
                 SelectChoice("Wii pointer", WII_POINTER_SOURCES, wii_pointer_source(), delta);
-            if (source >= 0 && per_game)
+            if (source == wii_pointer_source())
+              return false;
+            if (per_game)
             {
 #ifdef __SWITCH2__
               SetGameSettings(*game,
@@ -12078,7 +11582,7 @@ void Launcher::ControllerSettings(bool per_game, Game* game)
                              source == 1 ? "True" : "False");
 #endif
             }
-            else if (source >= 0)
+            else
             {
               Config::SetBase(Config::MAIN_SWITCH_TOUCHSCREEN_POINTER, source == 1);
 #ifdef __SWITCH2__
@@ -12094,8 +11598,8 @@ void Launcher::ControllerSettings(bool per_game, Game* game)
           {
             if (game && game->platform.starts_with("Wii"))
             {
-              EditPerGameBool(*game, "Touchscreen tap presses A", "Core", "SwitchTouchscreenClick",
-                              Config::Get(Config::MAIN_SWITCH_TOUCHSCREEN_CLICK), delta);
+              TogglePerGameBool(*game, "Core", "SwitchTouchscreenClick",
+                                Config::Get(Config::MAIN_SWITCH_TOUCHSCREEN_CLICK));
             }
           }
           else
@@ -12378,8 +11882,7 @@ void Launcher::GameModsSettings(Game* game)
         }
         else if (index == 3)
         {
-          EditPerGameBool(*game, "Cheat engine", "Core", "EnableCheats",
-                          Config::Get(Config::MAIN_ENABLE_CHEATS), delta, "Enabled", "Disabled");
+          TogglePerGameBool(*game, "Core", "EnableCheats", Config::Get(Config::MAIN_ENABLE_CHEATS));
         }
         else if (index >= 5 && index - 5 < static_cast<int>(mods.size()))
         {
@@ -12439,9 +11942,59 @@ void Launcher::GameModsSettings(Game* game)
       [](int index) { return index == 1; });
 }
 
+// Where a slot keeps its saves, or empty without a memory card.
+std::string GCSavePath(ExpansionInterface::Slot slot)
+{
+  switch (Config::Get(Config::GetInfoForEXIDevice(slot)))
+  {
+  case ExpansionInterface::EXIDeviceType::MemoryCard:
+    return Config::GetMemcardPath(slot, std::nullopt);
+  case ExpansionInterface::EXIDeviceType::MemoryCardFolder:
+    return Config::GetGCIFolderPath(slot, std::nullopt);
+  default:
+    return {};
+  }
+}
+
 void Launcher::GCSaveManager(int slot)
 {
-  std::string card_path = Tools::GetDefaultMemcardPath(slot);
+  const auto exi_slot = slot ? ExpansionInterface::Slot::B : ExpansionInterface::Slot::A;
+  const auto device = Config::Get(Config::GetInfoForEXIDevice(exi_slot));
+  if (device == ExpansionInterface::EXIDeviceType::MemoryCardFolder)
+  {
+    RenderMessage("GCI Folder",
+                  std::array<std::string, 3>{
+                      Tr("This slot keeps every save as a GCI file, in a folder for each region:"),
+                      GCSavePath(exi_slot), Tr("The file manager can copy and delete them.")});
+    return;
+  }
+  if (device != ExpansionInterface::EXIDeviceType::MemoryCard)
+  {
+    Toast("This slot has no memory card");
+    return;
+  }
+  std::vector<std::string> cards;
+  std::vector<std::string> regions;
+  for (const auto& [region, label] : std::array<std::pair<DiscIO::Region, const char*>, 3>{
+           {{DiscIO::Region::NTSC_U, "United States"},
+            {DiscIO::Region::PAL, "Europe"},
+            {DiscIO::Region::NTSC_J, "Japan"}}})
+  {
+    const std::string path = Config::GetMemcardPath(exi_slot, region);
+    if (!RegularFileExists(path))
+      continue;
+    cards.push_back(path);
+    regions.emplace_back(label);
+  }
+  if (cards.empty())
+  {
+    Toast("No game has used this memory card yet");
+    return;
+  }
+  const int card = cards.size() == 1 ? 0 : Dropdown("Console region", regions, -1);
+  if (card < 0)
+    return;
+  const std::string card_path = cards[card];
   std::string list_error;
   std::vector<Tools::GCSaveEntry> saves;
   const auto scan = [&] {
@@ -12687,6 +12240,7 @@ void Launcher::InstalledContentManager()
   std::string system_menu;
   const auto scan = [&] {
     titles = Tools::ListInstalledWiiTitles();
+    m_installed_titles = static_cast<int>(titles.size());
     system_menu = Tools::GetSystemMenuDescription();
   };
   RunBusyTask("Installed Wii content", "Scanning emulated NAND", scan);
@@ -12752,7 +12306,7 @@ void Launcher::InstalledContentManager()
           std::vector<std::string> labels;
           for (std::size_t i = system_menu.empty() ? 1 : 0; i < regions.size(); ++i)
             labels.emplace_back(regions[i].first);
-          const int choice = Dropdown("Console region", labels, 0);
+          const int choice = Dropdown("Console region", labels, -1);
           if (choice < 0)
             return false;
           const std::string region{regions[choice + (system_menu.empty() ? 1 : 0)].second};
@@ -12956,14 +12510,17 @@ void Launcher::SaveDataSettings()
     nand_bad = Tools::CheckNAND().bad;
   };
   RunBusyTask("Save data & Wii NAND", "Scanning Dolphin user data", refresh);
+  const auto card_row = [](std::string_view label, ExpansionInterface::Slot slot) {
+    const std::string path = GCSavePath(slot);
+    return Row{std::string(label), path.empty() ? "None" : path, true, false, false, true,
+               path.empty()};
+  };
   RunRows(
       "Save data & Wii NAND", {},
       [&] {
         return std::vector<Row>{
-            {"GameCube memory card · Slot A", Tools::GetDefaultMemcardPath(0), true, false, false,
-             true, false},
-            {"GameCube memory card · Slot B", Tools::GetDefaultMemcardPath(1), true, false, false,
-             true, false},
+            card_row("GameCube memory card · Slot A", ExpansionInterface::Slot::A),
+            card_row("GameCube memory card · Slot B", ExpansionInterface::Slot::B),
             {"Wii save manager", std::to_string(wii_save_count) + " saves", true, false, false},
             {"Wii NAND tools", nand_bad ? "Attention required" : "Healthy", true, false, false},
         };
@@ -13461,6 +13018,7 @@ void Launcher::ExtractCertificatesFromNAND()
   }
 }
 
+#ifndef __SWITCH2__
 bool Launcher::ChooseForwarderIcon(Game* game, std::string* output_path)
 {
   if (!game || !output_path)
@@ -13493,14 +13051,13 @@ bool Launcher::ChooseForwarderIcon(Game* game, std::string* output_path)
     RunBusyTask(
         "Fetching icons from SteamGridDB", game->title,
         [&] {
-          CoverDownload::RequestOptions options{&cancel};
           std::vector<CoverDownload::GameResult> games;
-          if (CoverDownload::SearchGames(api_key, game->title, &games, &options) ==
+          if (CoverDownload::SearchGames(api_key, game->title, &games, &cancel) ==
                   CoverDownload::Result::Ok &&
               !games.empty())
           {
             std::vector<CoverDownload::Artwork> icons;
-            if (CoverDownload::FetchIcons(api_key, games.front().id, &icons, &options) ==
+            if (CoverDownload::FetchIcons(api_key, games.front().id, &icons, &cancel) ==
                 CoverDownload::Result::Ok)
             {
               for (std::size_t index = 0;
@@ -13509,7 +13066,7 @@ bool Launcher::ChooseForwarderIcon(Game* game, std::string* output_path)
               {
                 const std::string path =
                     JoinPath(temporary_directory, "gicon_" + std::to_string(index) + ".png");
-                if (CoverDownload::DownloadImage(icons[index].url, path, &options) ==
+                if (CoverDownload::DownloadImage(icons[index].url, path, &cancel) ==
                     CoverDownload::Result::Ok)
                   paths.push_back(path);
               }
@@ -13535,8 +13092,7 @@ bool Launcher::ChooseForwarderIcon(Game* game, std::string* output_path)
   {
     cells.push_back(
         {x0 + index % columns * (cell + gap), y0 + index / columns * (cell + gap), cell, cell});
-    textures.push_back(
-        LoadScaledTexture(paths[index], static_cast<int>(cell), static_cast<int>(cell)));
+    textures.push_back(TakeTexture(ui::HomeMenuIcon(paths[index])));
   }
   int selection = 0;
   int chosen = -1;
@@ -13618,13 +13174,6 @@ bool Launcher::ChooseForwarderIcon(Game* game, std::string* output_path)
 
 void Launcher::CreateHomeShortcut(Game* game)
 {
-  if (!game)
-    return;
-#ifdef __SWITCH2__
-  // Installing a forwarder needs ns/ncm/spl, which kaiHEN does not provide (ForwarderSwitch2.cpp).
-  Toast("HOME menu shortcuts are not available on the Switch 2.");
-  return;
-#endif
   constexpr int icon_size = 260;
   const SDL_FRect content = ContentPanel();
   const SDL_FRect icon_panel{ui::Margin(), ui::TOP, 300, 300};
@@ -13642,7 +13191,7 @@ void Launcher::CreateHomeShortcut(Game* game)
   std::string icon_path = CoverPath(*game);
   if (!RegularFileExists(icon_path))
     icon_path = "romfs:/fwd/dolphin_icon.png";
-  SDL_Texture* icon = LoadScaledTexture(icon_path, icon_size, icon_size);
+  SDL_Texture* icon = TakeTexture(ui::HomeMenuIcon(icon_path));
   int selection = 3;
   bool done = false;
 
@@ -13661,8 +13210,7 @@ void Launcher::CreateHomeShortcut(Game* game)
           std::ranges::find(m_library_identities, game->key, &LibraryIdentityRecord::id);
       if (identity != m_library_identities.end())
         legacy_game_paths = identity->previous_paths;
-      // Save the record before installing the shortcut that depends on it: a crash cannot leave a
-      // shortcut naming an identity that only existed in memory.
+      // (the record first: the shortcut names it)
       if (m_library_identities_dirty)
         SaveLibraryIdentities();
       FlushPendingSaves();
@@ -13695,7 +13243,7 @@ void Launcher::CreateHomeShortcut(Game* game)
         icon_path = std::move(selected_path);
         if (icon)
           SDL_DestroyTexture(icon);
-        icon = LoadScaledTexture(icon_path, icon_size, icon_size);
+        icon = TakeTexture(ui::HomeMenuIcon(icon_path));
       }
     }
     else if (selection == 1)
@@ -13784,6 +13332,8 @@ void Launcher::CreateHomeShortcut(Game* game)
     SDL_DestroyTexture(icon);
 }
 
+#endif
+
 std::string Launcher::InstalledReleaseTag() const
 {
   const std::string built = Updater::BuiltReleaseTag();
@@ -13791,6 +13341,13 @@ std::string Launcher::InstalledReleaseTag() const
   if (stored.empty())
     return built;
   return Updater::IsNewer(stored, built) ? stored : built;
+}
+
+int UpdatePercent(const Updater::Snapshot& snapshot)
+{
+  const std::uint64_t total = snapshot.release.asset_size;
+  return total ? static_cast<int>(std::min<std::uint64_t>(100, snapshot.downloaded * 100 / total)) :
+                 0;
 }
 
 std::string Launcher::UpdateStatusText() const
@@ -13805,13 +13362,7 @@ std::string Launcher::UpdateStatusText() const
   case Updater::State::UpToDate:
     return std::string(m_localization.Translate("Up to date"));
   case Updater::State::Downloading:
-  {
-    const std::uint64_t total = snapshot.total ? snapshot.total : snapshot.release.asset_size;
-    const std::uint64_t percent =
-        total ? std::min<std::uint64_t>(100, snapshot.downloaded * 100 / total) : 0;
-    return std::string(m_localization.Translate("Downloading")) + " " + std::to_string(percent) +
-           "%";
-  }
+    return Tr("Downloading") + " " + std::to_string(UpdatePercent(snapshot)) + "%";
   case Updater::State::ReadyToInstall:
     return std::string(m_localization.Translate("Ready to install"));
   case Updater::State::Installing:
@@ -13852,8 +13403,8 @@ void Launcher::UpdateScreen()
     return;
   }
 
-  Updater::Snapshot initial = Updater::GetSnapshot();
-  if (initial.state == Updater::State::Idle || initial.state == Updater::State::UpToDate)
+  if (const Updater::State before = Updater::GetSnapshot().state;
+      before == Updater::State::Idle || before == Updater::State::UpToDate)
     Updater::StartCheck(InstalledReleaseTag());
 
   const SettingsPage open(m_rail);
@@ -13865,14 +13416,20 @@ void Launcher::UpdateScreen()
   const float line_height = ui::LineHeight(NOTES_SIZE);
   int scroll = 0;
   bool cancel_requested = false;
+  std::optional<StayAwake> awake;
   while (BeginFrame())
   {
     Updater::Snapshot snapshot = Updater::GetSnapshot();
     const bool downloading = snapshot.state == Updater::State::Downloading;
+    if (!downloading)
+      awake.reset();
+    else if (!awake)
+      awake.emplace();
     const int visible_lines =
         static_cast<int>((panel.y + panel.h - (downloading ? 84 : 24) - body_y) / line_height);
     const std::vector<std::string> lines =
-        ui::Wrap(snapshot.release.notes.empty() ? Tr("No release notes were provided.") :
+        ui::Wrap(snapshot.release.tag.empty()   ? "" :
+                 snapshot.release.notes.empty() ? Tr("No release notes were provided.") :
                                                   CleanReleaseNotes(snapshot.release.notes),
                  body_width - 20, NOTES_SIZE);
     const int max_scroll = std::max(0, static_cast<int>(lines.size()) - visible_lines);
@@ -13948,9 +13505,9 @@ void Launcher::UpdateScreen()
       status = Tr("You are up to date");
       break;
     case Updater::State::Downloading:
-      status = cancel_requested ? std::string(m_localization.Translate("Cancelling download...")) :
-                                  std::string(m_localization.Translate("Downloading")) + " " +
-                                      snapshot.release.asset_name;
+      status = cancel_requested      ? Tr("Cancelling download...") :
+               snapshot.reconnecting ? Tr("Connection lost. Trying again...") :
+                                       Tr("Downloading") + " " + snapshot.release.asset_name;
       break;
     case Updater::State::ReadyToInstall:
       status = m_localization.Translate("Download verified - ready to install and exit Dolphin");
@@ -13965,8 +13522,7 @@ void Launcher::UpdateScreen()
       status = m_localization.Translate("Update cancelled");
       break;
     case Updater::State::Error:
-      status = snapshot.error.empty() ? std::string(m_localization.Translate("Update failed")) :
-                                        snapshot.error;
+      status = Tr(snapshot.error);
       break;
     }
     ui::Line({body_x, panel.y + 20, body_width, 40}, status, 21,
@@ -13982,16 +13538,12 @@ void Launcher::UpdateScreen()
     ButtonHints hints;
     if (snapshot.state == Updater::State::Downloading)
     {
-      const std::uint64_t total = snapshot.total ? snapshot.total : snapshot.release.asset_size;
-      const int percent =
-          total ?
-              static_cast<int>(std::min<std::uint64_t>(100, snapshot.downloaded * 100 / total)) :
-              0;
+      const std::uint64_t total = snapshot.release.asset_size;
       const float bar_y = panel.y + panel.h - 34;
       ui::Progress({body_x, bar_y, body_width, 12},
                    total ? static_cast<double>(snapshot.downloaded) / total : 0.0);
       char progress[96];
-      std::snprintf(progress, sizeof(progress), "%d%%  -  %.1f / %.1f MiB", percent,
+      std::snprintf(progress, sizeof(progress), "%d%%  -  %.1f / %.1f MiB", UpdatePercent(snapshot),
                     snapshot.downloaded / (1024.0 * 1024.0), total / (1024.0 * 1024.0));
       ui::Line({body_x, bar_y - 36, body_width, 28}, progress, 18, ui::SOFT, 0);
       hints = {{"B", "Cancel"}};
@@ -14682,11 +14234,8 @@ bool Launcher::EditSmbShare(Storage::SmbShare* share, bool creating)
 
 void Launcher::NetworkSharesScreen()
 {
-  // The auto-mount worker must not replace a registration this screen edits: it is joined once here
-  // (the connections below stay asynchronous).
+  // Its worker must not replace a share that this screen edits. It starts again on every way out.
   StopAutoMountShares();
-  // Stopping the startup worker leaves out the shares it had not reached: mount the saved
-  // auto-mount set again on every way out (touch and back included), after this screen's edits.
   Common::ScopeGuard restart_auto_mounts([this] {
     if (!m_shutdown)
       StartAutoMountShares();
@@ -14728,19 +14277,6 @@ void Launcher::NetworkSharesScreen()
     list.Layout(panel, count(), {{0, ""}, {1, ""}}, m_rail != nullptr);
     DrawRows(&list, selection, row);
   });
-  // Connects a share, and scans the game folders on it.
-  const auto connect = [&](const Storage::SmbShare& share,
-                           std::string_view title = "Connecting SMB share") {
-    if (!MountShare(share, title))
-      return;
-    const std::string root = Storage::SmbRootPath(share.id);
-    for (const std::string& source : m_sources)
-    {
-      if (PathAtOrBelow(source, root))
-        m_pending_scan_sources.push_back(source);
-    }
-  };
-
   while (BeginFrame() && !RailLeaving())
   {
     SDL_Event event{};
@@ -14765,7 +14301,7 @@ void Launcher::NetworkSharesScreen()
         SaveShares();
         FlushPendingSaves();
         selection = static_cast<int>(m_shares.size());
-        connect(new_share);
+        MountShare(new_share);
         continue;
       }
       const int share_index = selection - 1;
@@ -14784,7 +14320,7 @@ void Launcher::NetworkSharesScreen()
       }
       else if (choice == 0)
       {
-        connect(selected_share);
+        MountShare(selected_share);
       }
       else if (choice == 1)
       {
@@ -14799,7 +14335,7 @@ void Launcher::NetworkSharesScreen()
         SaveShares();
         FlushPendingSaves();
         if (reconnect)
-          connect(selected_share, "Reconnecting SMB share");
+          MountShare(selected_share, "Reconnecting SMB share");
       }
       else if (choice == 2)
       {
@@ -14842,288 +14378,67 @@ bool Launcher::MountShare(const Storage::SmbShare& share, std::string_view title
   return mounted;
 }
 
-bool Launcher::DeleteTree(const std::string& path, const std::atomic_bool* cancel)
+// Runs work, which makes the copy, on a thread of its own behind the copy's progress.
+void Launcher::RunTransfer(FileCopy* copy, const std::function<void()>& work)
 {
-  if (cancel && cancel->load(std::memory_order_relaxed))
-    return false;
-  if (IsFilesystemRoot(path))
-    return false;
-  struct stat info{};
-  if (::lstat(path.c_str(), &info) != 0)
-    return errno == ENOENT;
-  if (!S_ISDIR(info.st_mode))
-    return std::remove(path.c_str()) == 0;
-  DIR* directory = ::opendir(path.c_str());
-  if (!directory)
-    return false;
-  bool ok = true;
-  while (dirent* entry = ::readdir(directory))
+  const StayAwake awake;
+  Common::HorizonClocks::ScopedCpuBoost boost;
+  std::atomic_bool complete{false};
+  std::thread worker([&] {
+    work();
+    complete = true;
+    WakeUi();
+  });
+  while (!complete)
   {
-    if (cancel && cancel->load(std::memory_order_relaxed))
+    if (!BeginFrame())
     {
-      ok = false;
-      break;
-    }
-    if (std::strcmp(entry->d_name, ".") == 0 || std::strcmp(entry->d_name, "..") == 0)
+      copy->cancelled = true;
+      SDL_Delay(16);
       continue;
-    if (!DeleteTree(JoinPath(path, entry->d_name), cancel))
-      ok = false;
+    }
+    SDL_Event event{};
+    while (PollEvent(&event))
+    {
+      int touch_x = 0;
+      int touch_y = 0;
+      FeedTouch(event, &touch_x, &touch_y);
+      if (PressedButton(event) == BUTTON_CANCEL)
+        copy->cancelled = true;
+    }
+    const std::uint64_t total = copy->total;
+    const std::uint64_t done = std::min<std::uint64_t>(copy->done, total);
+    char text[96];
+    std::snprintf(text, sizeof(text), "%d%%  -  %.1f / %.1f MiB",
+                  total ? static_cast<int>(done * 100 / total) : 0, done / 1048576.0,
+                  total / 1048576.0);
+    const std::string item = copy->Item();
+    DrawStatus(Tr("File transfer"),
+               copy->cancelled ? Tr("Cancelling...") :
+               item.empty()    ? Tr("Preparing transfer...") :
+                                 item,
+               total ? static_cast<double>(done) / total : 0.0, text);
+    if (!copy->cancelled)
+      DrawFooter({{"B", "Cancel"}});
+    PresentFrame();
+    WaitForNextFrame(true);
   }
-  if (::closedir(directory) != 0)
-    ok = false;
-  return ok && ::rmdir(path.c_str()) == 0;
+  worker.join();
 }
 
-bool Launcher::MeasureTree(const std::string& path, TransferState* state)
-{
-  if (!state || state->cancelled.load(std::memory_order_relaxed))
-    return false;
-  struct stat info{};
-  if (::lstat(path.c_str(), &info) != 0)
-  {
-    SetTransferDetail(state, {}, "Source is no longer available");
-    return false;
-  }
-  if (S_ISREG(info.st_mode))
-  {
-    state->total.fetch_add(static_cast<std::uint64_t>(info.st_size), std::memory_order_relaxed);
-    return true;
-  }
-  if (!S_ISDIR(info.st_mode))
-  {
-    SetTransferDetail(state, {}, "Unsupported file type");
-    return false;
-  }
-  DIR* directory = ::opendir(path.c_str());
-  if (!directory)
-  {
-    SetTransferDetail(state, {}, "Could not open a source folder");
-    return false;
-  }
-  bool ok = true;
-  while (ok && !state->cancelled.load(std::memory_order_relaxed))
-  {
-    errno = 0;
-    dirent* entry = ::readdir(directory);
-    if (!entry)
-    {
-      // (a read error, not the end of the folder: a move must not delete what it never copied)
-      if (errno != 0)
-      {
-        SetTransferDetail(state, {}, "Could not read a source folder");
-        ok = false;
-      }
-      break;
-    }
-    if (std::strcmp(entry->d_name, ".") == 0 || std::strcmp(entry->d_name, "..") == 0)
-      continue;
-    ok = MeasureTree(JoinPath(path, entry->d_name), state);
-  }
-  if (::closedir(directory) != 0 && ok)
-  {
-    SetTransferDetail(state, {}, "Could not close a source folder");
-    ok = false;
-  }
-  return ok;
-}
-
-bool Launcher::CopyTree(const std::string& source, const std::string& destination,
-                        TransferState* state)
-{
-  struct stat info{};
-  if (::lstat(source.c_str(), &info) != 0)
-  {
-    SetTransferDetail(state, {}, "Source is no longer available");
-    return false;
-  }
-  if (S_ISDIR(info.st_mode))
-  {
-    if (::mkdir(destination.c_str(), 0777) != 0)
-    {
-      SetTransferDetail(state, {}, "Could not create a destination folder");
-      return false;
-    }
-    state->destination_created.store(true, std::memory_order_relaxed);
-    DIR* directory = ::opendir(source.c_str());
-    if (!directory)
-    {
-      SetTransferDetail(state, {}, "Could not open a source folder");
-      return false;
-    }
-    bool ok = true;
-    while (ok && !state->cancelled.load(std::memory_order_relaxed))
-    {
-      errno = 0;
-      dirent* entry = ::readdir(directory);
-      if (!entry)
-      {
-        if (errno != 0)
-        {
-          SetTransferDetail(state, {}, "Could not read a source folder");
-          ok = false;
-        }
-        break;
-      }
-      if (std::strcmp(entry->d_name, ".") == 0 || std::strcmp(entry->d_name, "..") == 0)
-        continue;
-      ok = CopyTree(JoinPath(source, entry->d_name), JoinPath(destination, entry->d_name), state);
-    }
-    if (::closedir(directory) != 0 && ok)
-    {
-      SetTransferDetail(state, {}, "Could not close a source folder");
-      ok = false;
-    }
-    return ok && !state->cancelled.load(std::memory_order_relaxed);
-  }
-  if (!S_ISREG(info.st_mode))
-  {
-    SetTransferDetail(state, {}, "Unsupported file type");
-    return false;
-  }
-
-  SetTransferDetail(state, FileName(source));
-  const std::string partial = destination + ".dolphin-part";
-  const std::string backup = destination + ".dolphin-old";
-  std::remove(partial.c_str());
-  FILE* input = std::fopen(source.c_str(), "rb");
-  if (!input)
-  {
-    SetTransferDetail(state, {}, "Could not open the source file");
-    return false;
-  }
-  FILE* output = std::fopen(partial.c_str(), "wb");
-  if (!output)
-  {
-    std::fclose(input);
-    SetTransferDetail(state, {}, "Could not create the destination file");
-    return false;
-  }
-  bool ok = true;
-  while (ok && !state->cancelled.load(std::memory_order_relaxed))
-  {
-    const std::size_t count = std::fread(state->buffer.data(), 1, state->buffer.size(), input);
-    if (count != 0)
-    {
-      if (std::fwrite(state->buffer.data(), 1, count, output) != count)
-      {
-        SetTransferDetail(state, {}, "Write failed; check free space and permissions");
-        ok = false;
-        break;
-      }
-      state->done.fetch_add(count, std::memory_order_relaxed);
-    }
-    if (count < state->buffer.size())
-    {
-      if (std::ferror(input))
-      {
-        SetTransferDetail(state, {}, "Read failed");
-        ok = false;
-      }
-      break;
-    }
-  }
-  if (state->cancelled.load(std::memory_order_relaxed))
-    ok = false;
-  if (ok && std::fflush(output) != 0)
-  {
-    SetTransferDetail(state, {}, "Could not flush the destination file");
-    ok = false;
-  }
-  if (ok && ::fsync(::fileno(output)) != 0)
-  {
-    SetTransferDetail(state, {}, "Could not commit the destination file");
-    ok = false;
-  }
-  if (std::fclose(input) != 0 && ok)
-  {
-    SetTransferDetail(state, {}, "Could not close the source file");
-    ok = false;
-  }
-  if (std::fclose(output) != 0 && ok)
-  {
-    SetTransferDetail(state, {}, "Could not close the destination file");
-    ok = false;
-  }
-  if (!ok)
-  {
-    std::remove(partial.c_str());
-    return false;
-  }
-
-  struct stat destination_info{};
-  const bool existed = ::lstat(destination.c_str(), &destination_info) == 0;
-  if (existed)
-  {
-    struct stat backup_info{};
-    if (::lstat(backup.c_str(), &backup_info) == 0)
-    {
-      SetTransferDetail(state, {}, "A previous backup file blocks this operation");
-      std::remove(partial.c_str());
-      return false;
-    }
-    if (std::rename(destination.c_str(), backup.c_str()) != 0)
-    {
-      SetTransferDetail(state, {}, "Could not preserve the existing destination");
-      std::remove(partial.c_str());
-      return false;
-    }
-  }
-  if (std::rename(partial.c_str(), destination.c_str()) != 0)
-  {
-    if (existed)
-      std::rename(backup.c_str(), destination.c_str());
-    SetTransferDetail(state, {}, "Could not finalize the copied file");
-    std::remove(partial.c_str());
-    return false;
-  }
-  if (existed)
-    std::remove(backup.c_str());
-  return true;
-}
-
-bool Launcher::RenderTransfer(TransferState* state)
-{
-  if (!BeginFrame())
-    state->cancelled.store(true, std::memory_order_relaxed);
-  SDL_Event event{};
-  while (PollEvent(&event))
-  {
-    int touch_x = 0;
-    int touch_y = 0;
-    FeedTouch(event, &touch_x, &touch_y);
-    if (PressedButton(event) == BUTTON_CANCEL)
-      state->cancelled.store(true, std::memory_order_relaxed);
-  }
-  std::string current;
-  {
-    std::lock_guard lock(state->detail_mutex);
-    current = state->current;
-  }
-  const std::uint64_t done = state->done.load(std::memory_order_relaxed);
-  const std::uint64_t total = state->total.load(std::memory_order_relaxed);
-  const std::uint64_t progress = total ? std::min(done, total) : 0;
-  char text[128];
-  const int percent = total ? static_cast<int>(progress * 100 / total) : 0;
-  std::snprintf(text, sizeof(text), "%d%%  -  %.1f / %.1f MiB", percent, done / 1048576.0,
-                total / 1048576.0);
-  const bool cancelled = state->cancelled.load(std::memory_order_relaxed);
-  DrawStatus(Tr("File transfer"), cancelled ? Tr("Cancelling...") : current,
-             total ? static_cast<double>(progress) / total : 0.0, text);
-  if (!cancelled)
-    DrawFooter({{"B", "Cancel"}});
-  PresentFrame();
-  return !cancelled;
-}
+// Runs a task on a thread of its own, behind its title and what it is at.
 
 void Launcher::RunBusyTask(std::string_view title, std::string_view detail,
                            const std::function<void()>& task, std::atomic_bool* cancel,
-                           const std::atomic<float>* progress)
+                           const std::atomic<float>* progress,
+                           const std::function<std::string()>& status)
 {
   std::atomic<bool> complete{false};
   const std::string owned_title{title};
   const std::string owned_detail{detail};
+  const StayAwake awake;
   Common::HorizonClocks::ScopedCpuBoost boost;
-  BusyTaskThreadContext context{&task, &complete, cancel};
+  BusyTaskThreadContext context{&task, &complete};
   Thread worker{};
   const Result create_result =
       threadCreate(&worker, BusyTaskThreadEntry, &context, nullptr, BUSY_TASK_STACK_SIZE, 0x2C, -2);
@@ -15155,7 +14470,7 @@ void Launcher::RunBusyTask(std::string_view title, std::string_view detail,
           cancel->store(true, std::memory_order_release);
       }
       const bool cancelled = cancel && cancel->load(std::memory_order_acquire);
-      std::string shown_detail = Tr(owned_detail);
+      std::string shown_detail = status ? status() : Tr(owned_detail);
       if (shown_detail.empty())
         shown_detail = Tr("Working") + std::string((SDL_GetTicks() / 220) % 4, '.');
       DrawStatus(Tr(owned_title), shown_detail,
@@ -15181,180 +14496,90 @@ void Launcher::RunBusyTask(std::string_view title, std::string_view detail,
   }
 }
 
-bool Launcher::ExecutePaste(const std::string& folder)
+void Launcher::ExecutePaste(const std::string& folder)
 {
-  if (m_clipboard_path.empty())
-    return false;
-  const std::string source_path = m_clipboard_path;
+  const std::string source = m_clipboard_path;
+  const bool move = m_clipboard_move;
+  const auto fail = [&](std::string line) {
+    RenderMessage("Paste failed", std::array<std::string, 1>{std::move(line)}, true);
+  };
   struct stat source_info{};
-  if (::lstat(m_clipboard_path.c_str(), &source_info) != 0)
+  if (::lstat(source.c_str(), &source_info) != 0)
   {
-    RenderMessage("Paste failed",
-                  std::array<std::string, 1>{"The copied item is no longer available."}, true);
     m_clipboard_path.clear();
     m_clipboard_move = false;
-    return false;
+    return fail("The copied item is no longer available.");
   }
-  const std::string destination = JoinPath(folder, FileName(m_clipboard_path));
-  if (NormalizePath(destination) == NormalizePath(m_clipboard_path) ||
-      (S_ISDIR(source_info.st_mode) && PathAtOrBelow(destination, m_clipboard_path)))
+  const std::string destination = JoinPath(folder, FileName(source));
+  const bool is_folder = S_ISDIR(source_info.st_mode);
+  if (Lower(NormalizePath(destination)) == Lower(NormalizePath(source)) ||
+      (is_folder && PathAtOrBelow(destination, source)))
   {
-    RenderMessage("Paste failed",
-                  std::array<std::string, 1>{"The destination cannot be inside the source."}, true);
-    return false;
+    return fail("The destination cannot be inside the source.");
   }
 
   struct stat destination_info{};
-  const bool destination_exists = ::lstat(destination.c_str(), &destination_info) == 0;
-  if (destination_exists && S_ISDIR(source_info.st_mode))
+  if (::lstat(destination.c_str(), &destination_info) == 0)
   {
-    RenderMessage(
-        "Folder already exists",
-        std::array<std::string, 2>{std::string(m_localization.Translate(
-                                       "Choose another destination or rename the folder.")),
-                                   destination});
-    return false;
-  }
-  if (destination_exists && !S_ISREG(destination_info.st_mode))
-  {
-    RenderMessage("Paste failed",
-                  std::array<std::string, 1>{"The destination is not a regular file."}, true);
-    return false;
-  }
-  if (destination_exists &&
-      !Confirm("Replace existing file?",
-               std::array<std::string, 2>{
-                   FileName(destination),
-                   std::string(m_localization.Translate("The existing file will be replaced."))},
-               false, "Replace"))
-    return false;
-
-  if (m_clipboard_move && DeviceName(m_clipboard_path) == DeviceName(destination))
-  {
-    const std::string backup = destination + ".dolphin-old";
-    bool preserved = false;
-    if (destination_exists)
+    if (is_folder)
     {
-      struct stat backup_info{};
-      if (::lstat(backup.c_str(), &backup_info) == 0 ||
-          std::rename(destination.c_str(), backup.c_str()) != 0)
-      {
-        RenderMessage("Move failed",
-                      std::array<std::string, 1>{"Could not preserve the existing destination."},
-                      true);
-        return false;
-      }
-      preserved = true;
+      RenderMessage("Folder already exists",
+                    std::array<std::string, 2>{
+                        Tr("Choose another destination or rename the folder."), destination});
+      return;
     }
-    if (std::rename(m_clipboard_path.c_str(), destination.c_str()) == 0)
+    if (!S_ISREG(destination_info.st_mode))
+      return fail("The destination is not a regular file.");
+    if (!Confirm("Replace existing file?",
+                 std::array<std::string, 2>{FileName(destination),
+                                            Tr("The existing file will be replaced.")},
+                 false, "Replace"))
     {
-      if (preserved)
-        std::remove(backup.c_str());
-      ReplaceSavedPathPrefix(source_path, destination);
-      m_clipboard_path.clear();
-      m_clipboard_move = false;
-      Toast("Move complete");
-      return true;
+      return;
     }
-    if (preserved)
-      std::rename(backup.c_str(), destination.c_str());
+  }
+  if (move && DeviceName(source) == DeviceName(destination) && RenameOver(source, destination))
+  {
+    ReplaceSavedPathPrefix(source, destination);
+    m_clipboard_path.clear();
+    m_clipboard_move = false;
+    Toast("Move complete");
+    return;
   }
 
-  TransferState state;
-  SetTransferDetail(&state, {}, "Measuring source...");
-  bool ok = false;
-  bool enough_space = true;
-  bool cleanup_ok = true;
-  bool move_commit_started = false;
-  std::atomic<bool> complete{false};
-  appletSetCpuBoostMode(ApmCpuBoostMode_FastLoad);
-  std::thread worker([&] {
-    ok = MeasureTree(m_clipboard_path, &state);
-    if (ok && !state.cancelled.load(std::memory_order_relaxed))
-    {
-      struct statvfs free_space{};
-      const std::uint64_t total = state.total.load(std::memory_order_relaxed);
-      if (::statvfs(folder.c_str(), &free_space) == 0 && free_space.f_frsize != 0 &&
-          total > static_cast<std::uint64_t>(free_space.f_bavail) * free_space.f_frsize)
-      {
-        enough_space = false;
-        ok = false;
-        SetTransferDetail(&state, {}, "The destination does not have enough available space");
-      }
-    }
-    if (ok && !state.cancelled.load(std::memory_order_relaxed))
-    {
-      SetTransferDetail(&state, FileName(m_clipboard_path));
-      ok = CopyTree(m_clipboard_path, destination, &state);
-    }
-    // The destination folder is new: remove every partial result on failure or cancellation (which
-    // must not stop the cleanup).
-    if (!ok && S_ISDIR(source_info.st_mode) &&
-        state.destination_created.load(std::memory_order_relaxed))
-      cleanup_ok = DeleteTree(destination);
-    // (a move deletes the source only once every byte measured was copied)
-    if (ok && m_clipboard_move &&
-        state.done.load(std::memory_order_relaxed) != state.total.load(std::memory_order_relaxed))
-    {
-      SetTransferDetail(&state, {}, "The copy is incomplete");
-      ok = false;
-    }
-    if (ok && m_clipboard_move)
-    {
-      // Once the copy is in place, deleting the source finishes the move and cannot be cancelled
-      // (half a move would be ambiguous).
-      move_commit_started = true;
-      SetTransferDetail(&state, FileName(m_clipboard_path), "Removing the original...");
-      cleanup_ok = DeleteTree(m_clipboard_path);
-      if (!cleanup_ok)
-        ok = false;
-    }
-    complete.store(true, std::memory_order_release);
+  FileCopy copy;
+  bool copied = false;
+  bool moved = false;
+  RunTransfer(&copy, [&] {
+    copied = copy.Run(source, destination);
+    moved = copied && move && RemoveTree(source);
   });
-  while (!complete.load(std::memory_order_acquire))
+  if (!copied)
   {
-    RenderTransfer(&state);
-    WaitForNextFrame();
+    if (copy.cancelled)
+      Toast("Transfer cancelled");
+    else
+      RenderMessage("Transfer failed", std::array<std::string, 1>{copy.Error()}, true);
+    return;
   }
-  worker.join();
-  appletSetCpuBoostMode(ApmCpuBoostMode_Normal);
-
-  if (!enough_space)
+  m_library_refresh_requested = true;
+  if (moved)
+    ReplaceSavedPathPrefix(source, destination);
+  if (move)
   {
-    RenderMessage(
-        "Not enough free space",
-        std::array<std::string, 1>{"The destination does not have enough available space."}, true);
-    return false;
-  }
-
-  if (ok && m_clipboard_move)
-  {
-    ReplaceSavedPathPrefix(source_path, destination);
     m_clipboard_path.clear();
     m_clipboard_move = false;
   }
-  else if (m_clipboard_move && move_commit_started && !cleanup_ok)
+  if (move && !moved)
   {
     RenderMessage(
         "Move incomplete",
         std::array<std::string, 2>{"The copy completed, but the original could not be removed.",
                                    "Review both locations before trying again."},
         true);
+    return;
   }
-  if (ok)
-    Toast("Transfer complete");
-  else if (state.cancelled.load(std::memory_order_relaxed))
-    Toast("Transfer cancelled");
-  else
-  {
-    const std::string error = TransferError(&state);
-    RenderMessage("Transfer failed",
-                  std::array<std::string, 1>{error.empty() ?
-                                                 std::string(m_localization.Translate(
-                                                     "The file transfer could not be completed.")) :
-                                                 std::string(m_localization.Translate(error))});
-  }
-  return ok;
+  Toast("Transfer complete");
 }
 
 bool Launcher::RenamePath(const std::string& path)
@@ -15545,28 +14770,22 @@ std::string Launcher::FileBrowser(const std::string& start, bool select_folder, 
                Tr(m_clipboard_move ? "Move" : "Copy") + " " + FileName(m_clipboard_path)});
         entries.push_back({Tr("Parent folder"), ParentPath(current), Kind::Parent, {}});
         fixed_entries = static_cast<int>(entries.size());
-        DIR* directory = ::opendir(current.c_str());
-        if (directory)
-        {
-          while (dirent* item = ::readdir(directory))
-          {
-            if (item->d_name[0] == '.' &&
-                (std::strcmp(item->d_name, ".") == 0 || std::strcmp(item->d_name, "..") == 0))
-              continue;
-            const std::string path = JoinPath(current, item->d_name);
-            struct stat info{};
-            if (::stat(path.c_str(), &info) != 0)
-              continue;
-            if (S_ISDIR(info.st_mode))
-              entries.push_back({std::string(item->d_name) + "/", path, Kind::Directory, {}});
-            else if (!select_folder && (!select_game || game_extension(item->d_name)))
-              entries.push_back({item->d_name, path, Kind::File, HumanBytes(info.st_size)});
-          }
-          ::closedir(directory);
-        }
+        std::vector<FolderEntry> listed;
+        const auto read = [&] { folder_opened = ListFolder(current, listed) || !listed.empty(); };
+        // (the network can take a while)
+        if (std::ranges::any_of(m_shares, [&](const Storage::SmbShare& share) {
+              return PathAtOrBelow(current, Storage::SmbRootPath(share.id));
+            }))
+          RunBusyTask("Reading network folder", current, read);
         else
+          read();
+        for (const FolderEntry& item : listed)
         {
-          folder_opened = false;
+          const std::string path = JoinPath(current, item.name);
+          if (item.folder)
+            entries.push_back({item.name + "/", path, Kind::Directory, {}});
+          else if (item.file && !select_folder && (!select_game || game_extension(item.name)))
+            entries.push_back({item.name, path, Kind::File, HumanBytes(item.size)});
         }
         std::ranges::sort(entries.begin() + fixed_entries, entries.end(),
                           [](const Entry& left, const Entry& right) {
@@ -15593,7 +14812,9 @@ std::string Launcher::FileBrowser(const std::string& start, bool select_folder, 
       locations_generation = current_generation;
       refresh_entries = false;
       list.Reset();
-      const auto selected = std::ranges::find(entries, selected_path, &Entry::path);
+      const auto selected = std::ranges::find_if(entries, [&](const Entry& entry) {
+        return entry.kind != Kind::Parent && NormalizePath(entry.path) == selected_path;
+      });
       if (!selected_path.empty() && selected != entries.end())
         selection = static_cast<int>(selected - entries.begin());
       selected_path.clear();
@@ -15612,6 +14833,7 @@ std::string Launcher::FileBrowser(const std::string& start, bool select_folder, 
       {
         if (current.empty())
           return {};
+        selected_path = current;
         current = ParentPath(current);
         selection = 0;
         refresh_entries = true;
@@ -15620,7 +14842,7 @@ std::string Launcher::FileBrowser(const std::string& start, bool select_folder, 
       {
         const bool eject = input.value == SDL_CONTROLLER_BUTTON_START ||
                            (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_DELETE);
-        if (eject && !entry.usb_id.empty())
+        if (Storage::CanEjectUsb && eject && !entry.usb_id.empty())
         {
           refresh_entries = EjectUsbLocation(entry.usb_id);
         }
@@ -15671,6 +14893,7 @@ std::string Launcher::FileBrowser(const std::string& start, bool select_folder, 
           break;
         }
         case Kind::Parent:
+          selected_path = current;
           current = entry.path;
           selection = 0;
           refresh_entries = true;
@@ -15700,7 +14923,7 @@ std::string Launcher::FileBrowser(const std::string& start, bool select_folder, 
       hints.push_back({"X", "Actions"});
     if (manage && !current.empty() && !m_clipboard_path.empty())
       hints.push_back({"Y", "Paste"});
-    if (manage && !entry.usb_id.empty())
+    if (Storage::CanEjectUsb && manage && !entry.usb_id.empty())
       hints.push_back({"+", "Safely eject"});
     hints.push_back({"B", "Back"});
     FinishPage(std::move(hints));
@@ -15746,11 +14969,16 @@ void Launcher::DownloadCovers()
     long id = 0;
     bool cover = false, background = false, background_missing = false;
   };
+  std::unordered_set<std::string> present;
+  std::vector<FolderEntry> files;
+  ListFolder(std::string(COVER_DIRECTORY), files);
+  for (const FolderEntry& file : files)
+    present.insert(std::string(COVER_DIRECTORY) + "/" + file.name);
   std::vector<ArtworkJob> pending;
   for (const Game& game : m_games)
   {
-    const bool cover = !RegularFileExists(CoverPath(game));
-    const bool background = !RegularFileExists(BackgroundPath(game)) &&
+    const bool cover = !present.contains(CoverPath(game));
+    const bool background = !present.contains(BackgroundPath(game)) &&
                             !m_store.GetBool(ArtworkKey(game, "BackgroundMissing"), false);
     if (cover || background)
       pending.push_back({game.key, game.title, cover ? CoverPath(game) : std::string{},
@@ -15765,32 +14993,30 @@ void Launcher::DownloadCovers()
   std::atomic_bool cancel{false};
   int updated = 0, failed_count = 0;
   std::vector<ArtworkResult> saved_results;
+  std::atomic_size_t current{0};
+  CoverDownload::Result result = CoverDownload::Result::Ok;
+  const auto unusable = [&result] {
+    return result == CoverDownload::Result::NoKey || result == CoverDownload::Result::NetworkError;
+  };
   RunBusyTask(
-      "Downloading artwork",
-      std::to_string(pending.size()) + " " + std::string(m_localization.Translate("games queued")),
+      "Downloading artwork", {},
       [&] {
-        CoverDownload::RequestOptions options{&cancel};
-        for (const ArtworkJob& job : pending)
+        for (std::size_t index = 0; index < pending.size() && !cancel && !unusable(); ++index)
         {
-          if (cancel.load(std::memory_order_acquire))
-            break;
+          const ArtworkJob& job = pending[index];
+          current = index;
           ArtworkResult saved{job.key, job.id};
-          CoverDownload::Result result = CoverDownload::Result::Ok;
+          result = CoverDownload::Result::Ok;
           if (saved.id <= 0 && !job.cover.empty())
           {
-            CoverDownload::CoverSelection selection;
-            result = CoverDownload::DownloadBestCover(api_key, job.title, job.cover, &selection,
-                                                      &options);
-            if (result == CoverDownload::Result::Ok)
-            {
-              saved.id = selection.game_id;
-              saved.cover = true;
-            }
+            result =
+                CoverDownload::DownloadBestCover(api_key, job.title, job.cover, &saved.id, &cancel);
+            saved.cover = result == CoverDownload::Result::Ok;
           }
           else if (saved.id <= 0)
           {
             std::vector<CoverDownload::GameResult> matches;
-            result = CoverDownload::SearchGames(api_key, job.title, &matches, &options);
+            result = CoverDownload::SearchGames(api_key, job.title, &matches, &cancel);
             if (result == CoverDownload::Result::Ok)
               saved.id = matches.front().id;
           }
@@ -15804,9 +15030,9 @@ void Launcher::DownloadCovers()
           if (!job.cover.empty() && !saved.cover)
           {
             std::vector<CoverDownload::Artwork> artworks;
-            result = CoverDownload::FetchArtwork(api_key, saved.id, &artworks, &options);
+            result = CoverDownload::FetchArtwork(api_key, saved.id, &artworks, &cancel);
             if (result == CoverDownload::Result::Ok)
-              result = CoverDownload::DownloadImage(artworks.front().url, job.cover, &options);
+              result = CoverDownload::DownloadImage(artworks.front().url, job.cover, &cancel);
             saved.cover = result == CoverDownload::Result::Ok;
             failed =
                 result != CoverDownload::Result::Ok && result != CoverDownload::Result::Cancelled;
@@ -15814,9 +15040,9 @@ void Launcher::DownloadCovers()
           if (!job.background.empty() && !cancel.load(std::memory_order_acquire))
           {
             std::vector<CoverDownload::Artwork> artworks;
-            result = CoverDownload::FetchBackgrounds(api_key, saved.id, &artworks, &options);
+            result = CoverDownload::FetchBackgrounds(api_key, saved.id, &artworks, &cancel);
             if (result == CoverDownload::Result::Ok)
-              result = CoverDownload::DownloadImage(artworks.front().url, job.background, &options);
+              result = CoverDownload::DownloadImage(artworks.front().url, job.background, &cancel);
             saved.background = result == CoverDownload::Result::Ok;
             saved.background_missing = result == CoverDownload::Result::NotFound;
             failed |= result != CoverDownload::Result::Ok &&
@@ -15830,7 +15056,11 @@ void Launcher::DownloadCovers()
           saved_results.emplace_back(std::move(saved));
         }
       },
-      &cancel);
+      &cancel, nullptr,
+      [&] {
+        return std::to_string(current + 1) + " / " + std::to_string(pending.size()) + "  -  " +
+               pending[current].title;
+      });
   for (const ArtworkResult& saved : saved_results)
     if (Game* game = FindGameByKey(saved.key))
     {
@@ -15844,8 +15074,13 @@ void Launcher::DownloadCovers()
     }
   MarkStoreDirty();
   FlushPendingSaves();
-  // A translation is used as the format only with the same conversions (the catalogs, the SD card's
-  // i18n JSON among them, are not checked).
+  if (unusable())
+  {
+    RenderMessage("Artwork search failed",
+                  std::array<std::string, 1>{CoverDownload::ResultMessage(result)}, true);
+    return;
+  }
+  // A translation is the format only if it has the same conversions: the SD card's aren't checked.
   static constexpr const char* ARTWORK_FORMAT = "Artwork: %d updated, %d failed%s";
   std::string format(m_localization.Translate(ARTWORK_FORMAT));
   std::string conversions;
@@ -15895,11 +15130,11 @@ bool Launcher::EjectUsbLocation(std::string_view stable_id)
 
 void Launcher::LibrarySettings()
 {
-  if (m_installed_titles < 0)
-    m_installed_titles = static_cast<int>(Tools::ListInstalledWiiTitles().size());
   RunRows(
       "Library & storage", {},
       [&] {
+        if (m_library_scan && m_library_scan->installed_titles >= 0)
+          m_installed_titles = m_library_scan->installed_titles;
         const auto connected = std::ranges::count_if(m_shares, [](const Storage::SmbShare& share) {
           return Storage::IsSmbMounted(share.id);
         });
@@ -15921,8 +15156,10 @@ void Launcher::LibrarySettings()
                               row("Download covers", ui::Icon::Download, Tr("SteamGridDB batch")),
                               row("Save data", ui::Icon::Save, Tr("Manage GC/Wii saves")),
                               row("Installed content", ui::Icon::Disc,
-                                  std::to_string(m_installed_titles) + " " +
-                                      Tr(m_installed_titles == 1 ? "title" : "titles"))};
+                                  m_installed_titles < 0 ?
+                                      "..." :
+                                      std::to_string(m_installed_titles) + " " +
+                                          Tr(m_installed_titles == 1 ? "title" : "titles"))};
         rows[3].action = "Select";
         return rows;
       },
@@ -15939,8 +15176,6 @@ void Launcher::LibrarySettings()
           SaveDataSettings();
         else
           InstalledContentManager();
-        if (index >= 4)
-          m_installed_titles = static_cast<int>(Tools::ListInstalledWiiTitles().size());
         return false;
       },
       {}, {},
@@ -16008,13 +15243,11 @@ int Launcher::ChooseCoverArtwork(const std::vector<CoverDownload::Artwork>& artw
     const std::string& url = shown.thumbnail_url.empty() ? shown.url : shown.thumbnail_url;
     std::atomic_bool cancel{false};
     CoverDownload::Result result = CoverDownload::Result::Error;
-    CoverDownload::RequestOptions options{&cancel};
     RunBusyTask(
         "Loading preview...", game_name,
-        [&] { result = CoverDownload::DownloadImage(url, temporary, &options); }, &cancel);
+        [&] { result = CoverDownload::DownloadImage(url, temporary, &cancel); }, &cancel);
     if (result == CoverDownload::Result::Ok)
-      preview = LoadScaledTexture(temporary, static_cast<int>(preview_panel.w) - 40,
-                                  static_cast<int>(preview_panel.h) - 40, true);
+      preview = LoadFittedTexture(temporary, preview_panel.w - 40, preview_panel.h - 40);
     preview_failed = preview == nullptr;
     std::remove(temporary.c_str());
   };
@@ -16082,10 +15315,9 @@ void Launcher::DownloadCover(Game* game)
     std::vector<CoverDownload::GameResult> matches;
     std::atomic_bool cancel{false};
     CoverDownload::Result result = CoverDownload::Result::Error;
-    CoverDownload::RequestOptions options{&cancel};
     RunBusyTask(
         "Searching SteamGridDB", query,
-        [&] { result = CoverDownload::SearchGames(api_key, query, &matches, &options); }, &cancel);
+        [&] { result = CoverDownload::SearchGames(api_key, query, &matches, &cancel); }, &cancel);
     if (result == CoverDownload::Result::Cancelled)
       return;
     if (result == CoverDownload::Result::NoKey)
@@ -16131,12 +15363,11 @@ void Launcher::DownloadCover(Game* game)
   std::vector<CoverDownload::Artwork> artwork;
   std::atomic_bool artwork_cancel{false};
   CoverDownload::Result artwork_result = CoverDownload::Result::Error;
-  CoverDownload::RequestOptions artwork_options{&artwork_cancel};
   RunBusyTask(
       "Loading available artwork", selected_game.name,
       [&] {
         artwork_result =
-            CoverDownload::FetchArtwork(api_key, selected_game.id, &artwork, &artwork_options);
+            CoverDownload::FetchArtwork(api_key, selected_game.id, &artwork, &artwork_cancel);
       },
       &artwork_cancel);
   if (artwork_result == CoverDownload::Result::Cancelled)
@@ -16152,12 +15383,11 @@ void Launcher::DownloadCover(Game* game)
     return;
   std::atomic_bool download_cancel{false};
   CoverDownload::Result download = CoverDownload::Result::Error;
-  CoverDownload::RequestOptions download_options{&download_cancel};
   RunBusyTask(
       "Downloading selected cover", selected_game.name,
       [&] {
         download = CoverDownload::DownloadImage(artwork[artwork_index].url, CoverPath(*game),
-                                                &download_options);
+                                                &download_cancel);
       },
       &download_cancel);
   if (download == CoverDownload::Result::Cancelled)
@@ -16174,13 +15404,12 @@ void Launcher::DownloadCover(Game* game)
   MarkStoreDirty();
   std::vector<CoverDownload::Artwork> backgrounds;
   std::atomic_bool background_cancel{false};
-  CoverDownload::RequestOptions background_options{&background_cancel};
   CoverDownload::Result background_result = CoverDownload::Result::Error;
   RunBusyTask(
       "Loading background artwork", selected_game.name,
       [&] {
         background_result = CoverDownload::FetchBackgrounds(api_key, selected_game.id, &backgrounds,
-                                                            &background_options);
+                                                            &background_cancel);
       },
       &background_cancel);
   if (background_result == CoverDownload::Result::Cancelled)
@@ -16204,8 +15433,8 @@ void Launcher::DownloadCover(Game* game)
   RunBusyTask(
       "Downloading selected background", selected_game.name,
       [&] {
-        background_result = CoverDownload::DownloadImage(
-            backgrounds[background_index].url, BackgroundPath(*game), &background_options);
+        background_result = CoverDownload::DownloadImage(backgrounds[background_index].url,
+                                                         BackgroundPath(*game), &background_cancel);
       },
       &background_cancel);
   if (background_result == CoverDownload::Result::Cancelled)
@@ -16222,9 +15451,6 @@ void Launcher::DownloadCover(Game* game)
 
 void Launcher::ImportCoverFromFile(Game* game)
 {
-  if (!game)
-    return;
-
   static constexpr std::array<std::string_view, 5> IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg",
                                                                        ".webp", ".bmp"};
   const std::string selected = FileBrowser(ParentPath(game->path), false, true, false,
@@ -16234,157 +15460,30 @@ void Launcher::ImportCoverFromFile(Game* game)
 
   const std::string destination = CoverPath(*game);
   const std::string temporary = destination + ".tmp";
-  const std::string backup = destination + ".old";
-  std::atomic_bool cancel{false};
-  bool imported = false;
-  std::string reason;
-  std::string detail;
-  RunBusyTask(
-      "Importing local cover", FileName(selected),
-      [&] {
-        const auto fail = [&](std::string_view message, std::string_view technical = {}) {
-          reason = std::string(message);
-          detail = std::string(technical);
-          std::remove(temporary.c_str());
-        };
-        const auto was_cancelled = [&] {
-          if (!cancel.load(std::memory_order_acquire))
-            return false;
-          std::remove(temporary.c_str());
-          return true;
-        };
-
-        if (was_cancelled())
-          return;
-        struct stat source_info{};
-        constexpr std::uint64_t MAXIMUM_FILE_SIZE = 32ULL * 1024 * 1024;
-        if (::stat(selected.c_str(), &source_info) != 0)
-        {
-          fail("The selected cover file is unavailable.", std::strerror(errno));
-          return;
-        }
-        if (!S_ISREG(source_info.st_mode))
-        {
-          fail("The selected cover file is unavailable.");
-          return;
-        }
-        if (source_info.st_size < 1 ||
-            static_cast<std::uint64_t>(source_info.st_size) > MAXIMUM_FILE_SIZE)
-        {
-          fail("The selected cover file is too large.");
-          return;
-        }
-        if (!RecoverAtomicFile(destination))
-        {
-          fail("Dolphin could not prepare the cover file safely.", std::strerror(errno));
-          return;
-        }
-
-        using Surface = std::unique_ptr<SDL_Surface, decltype(&SDL_FreeSurface)>;
-        Surface source{IMG_Load(selected.c_str()), SDL_FreeSurface};
-        if (!source)
-        {
-          fail("The selected file is not a supported image.", IMG_GetError());
-          return;
-        }
-        constexpr std::uint64_t MAXIMUM_PIXELS = 16ULL * 1024 * 1024;
-        if (source->w <= 0 || source->h <= 0 || source->w > 8192 || source->h > 8192 ||
-            static_cast<std::uint64_t>(source->w) * static_cast<std::uint64_t>(source->h) >
-                MAXIMUM_PIXELS)
-        {
-          fail("The selected image dimensions are too large.");
-          return;
-        }
-        if (was_cancelled())
-          return;
-
-        Surface converted{SDL_ConvertSurfaceFormat(source.get(), SDL_PIXELFORMAT_RGBA32, 0),
-                          SDL_FreeSurface};
-        source.reset();
-        if (!converted)
-        {
-          fail("Dolphin could not convert the selected image to PNG.", SDL_GetError());
-          return;
-        }
-        if (was_cancelled())
-          return;
-        if (IMG_SavePNG(converted.get(), temporary.c_str()) != 0)
-        {
-          fail("Dolphin could not convert the selected image to PNG.", IMG_GetError());
-          return;
-        }
-        converted.reset();
-        if (was_cancelled())
-          return;
-
-        // Open the new PNG again before replacing the cover: a truncated or unsupported file leaves
-        // the old one in place.
-        Surface verification{IMG_Load(temporary.c_str()), SDL_FreeSurface};
-        if (!verification || verification->w <= 0 || verification->h <= 0)
-        {
-          fail("Dolphin could not verify the converted cover.", IMG_GetError());
-          return;
-        }
-        verification.reset();
-        FILE* saved_file = std::fopen(temporary.c_str(), "rb+");
-        if (!saved_file)
-        {
-          fail("Dolphin could not save the converted cover.", std::strerror(errno));
-          return;
-        }
-        const bool synced = ::fsync(::fileno(saved_file)) == 0;
-        const bool closed = std::fclose(saved_file) == 0;
-        if (!synced || !closed)
-        {
-          fail("Dolphin could not save the converted cover.", std::strerror(errno));
-          return;
-        }
-        if (was_cancelled())
-          return;
-
-        const bool had_current = RegularFileExists(destination);
-        if (had_current && std::rename(destination.c_str(), backup.c_str()) != 0)
-        {
-          fail("Dolphin could not replace the current cover safely.", std::strerror(errno));
-          return;
-        }
-        if (std::rename(temporary.c_str(), destination.c_str()) != 0)
-        {
-          const int saved_errno = errno;
-          if (had_current)
-            std::rename(backup.c_str(), destination.c_str());
-          fsdevCommitDevice("sdmc");
-          fail("Dolphin could not replace the current cover safely.", std::strerror(saved_errno));
-          return;
-        }
-        fsdevCommitDevice("sdmc");
-        if (had_current && std::remove(backup.c_str()) == 0)
-          fsdevCommitDevice("sdmc");
-        imported = true;
-      },
-      &cancel);
-
-  if (imported)
+  std::string error;
+  RunBusyTask("Importing local cover", FileName(selected), [&] {
+    SDL_Surface* const picture = ui::LoadPicture(selected);
+    if (!picture)
+      error = "The selected file is not a supported image.";
+    else if (picture->w > 8192 || picture->h > 8192 || picture->w * picture->h > 16 * 1024 * 1024)
+      error = "The selected image dimensions are too large.";
+    else if (IMG_SavePNG(picture, temporary.c_str()) != 0 || !RenameOver(temporary, destination))
+      error = "The cover could not be saved on the SD card.";
+    SDL_FreeSurface(picture);
+    if (!error.empty())
+      std::remove(temporary.c_str());
+  });
+  if (!error.empty())
   {
-    ReloadCover(game);
-    Toast("Cover imported");
+    RenderMessage("Cover import failed", std::array<std::string, 1>{error}, true);
     return;
   }
-  if (cancel.load(std::memory_order_acquire))
-    return;
-  std::vector<std::string> lines;
-  lines.emplace_back(m_localization.Translate(
-      reason.empty() ? "The selected cover could not be imported safely." : reason));
-  if (!detail.empty())
-    lines.emplace_back(std::move(detail));
-  RenderMessage("Cover import failed", lines);
+  ReloadCover(game);
+  Toast("Cover imported");
 }
 
 void Launcher::CoverSettings(Game* game)
 {
-  if (!game)
-    return;
-
   const std::string cover_path = CoverPath(*game);
   (void)RecoverAtomicFile(cover_path);
   const std::array<Row, 2> actions = {
@@ -16404,6 +15503,7 @@ void Launcher::CoverSettings(Game* game)
     ShowInfoCard("Cover settings", action.label, info.kind, info.description, action.value,
                  "Per-game setting", true, true);
   };
+  bool has_custom_cover = RegularFileExists(cover_path);
   const auto activate = [&] {
     m_dropdown_row = cards[selection];
     if (selection == 0)
@@ -16411,34 +15511,24 @@ void Launcher::CoverSettings(Game* game)
     else
       ImportCoverFromFile(game);
     m_dropdown_row.reset();
+    has_custom_cover = RegularFileExists(cover_path);
   };
   const auto remove_custom_cover = [&] {
-    if (!RegularFileExists(cover_path) ||
-        !Confirm("Remove custom cover?",
-                 std::array<std::string, 2>{
-                     "The downloaded or imported cover will be deleted.",
-                     "Dolphin will use the game's embedded artwork when available."},
+    if (!Confirm("Remove custom cover?",
+                 std::array<std::string, 1>{"The downloaded or imported cover will be deleted."},
                  true, "Remove"))
     {
       return;
     }
 
-    int removal_error = 0;
-    if (!RecoverAtomicFile(cover_path))
-      removal_error = errno != 0 ? errno : EIO;
-    else if (std::remove(cover_path.c_str()) != 0 && errno != ENOENT)
-      removal_error = errno != 0 ? errno : EIO;
-    if (removal_error != 0)
+    if (std::remove(cover_path.c_str()) != 0)
     {
-      RenderMessage("Cover removal failed",
-                    std::array<std::string, 1>{std::strerror(removal_error)});
+      RenderMessage("Cover removal failed", std::array<std::string, 1>{std::strerror(errno)});
+      return;
     }
-    else
-    {
-      fsdevCommitDevice("sdmc");
-      ReloadCover(game);
-      Toast("Custom cover removed");
-    }
+    has_custom_cover = false;
+    ReloadCover(game);
+    Toast("Custom cover removed");
   };
 
   const PageScope page(&m_page, [&] {
@@ -16462,7 +15552,6 @@ void Launcher::CoverSettings(Game* game)
       ui::Wrapped(x, card.y + 92, width, Tr(info.description), 18, 4, ui::SOFT);
     }
   });
-  bool has_custom_cover = RegularFileExists(cover_path);
   BeginScreenFx();
   while (BeginFrame())
   {
@@ -16512,7 +15601,6 @@ void Launcher::CoverSettings(Game* game)
       }
       if (choose)
         activate();
-      has_custom_cover = RegularFileExists(cover_path);
     }
     m_page();
     ButtonHints hints{{"A", "Choose"}, {"X", "Info"}};
@@ -16557,7 +15645,6 @@ void Launcher::RunSettings(const std::vector<SettingsCategory>& pages, const Gam
 
 void Launcher::SettingsRoot()
 {
-  m_installed_titles = -1;
   RunSettings(
       {
           {ui::Icon::Brush, "Launcher", [this] { AppearanceSettings(); }},
@@ -16632,13 +15719,16 @@ std::vector<ui::Tile> Launcher::GameMenuTiles(const Game& game) const
        Tr(game.has_game_config ? "This game" : "Global settings")},
       {ui::Icon::Star, ui::ORANGE, Tr("Favorite"), Tr(favorite ? "On" : "Off"), favorite},
       {ui::Icon::Image, ui::VIOLET, Tr("Cover settings"), {}},
+#ifndef __SWITCH2__
       {ui::Icon::Home, ui::GREEN, Tr("Create HOME shortcut"), {}},
+#endif
       {ui::Icon::Edit, ui::INK, Tr("Rename game"), {}},
       {ui::Icon::Disc, ui::INK, Tr("Manage installed content"), {}},
       {ui::Icon::Broom, ui::INK, Tr("Clear shader caches"), {}},
       {ui::Icon::Reset, ui::INK, Tr("Clear game settings"), {}},
-      {ui::Icon::Check, ui::INK,
-       Tr(StartsWithDefaultIso(game)                        ? "Default ISO" :
+      {ui::Icon::Check,
+       ui::INK,
+       Tr(StartsWithDefaultIso(game)                         ? "Default ISO" :
           game.path == Config::Get(Config::MAIN_DEFAULT_ISO) ? "Remove as default ISO" :
                                                                "Set as default ISO"),
        {}},
@@ -16721,6 +15811,14 @@ void Launcher::DrawGameMenu(Game* game, int selection)
   }
 }
 
+// Takes a game that is gone out of the library.
+void Launcher::RemoveGame(Game* game)
+{
+  ReleaseGameArtwork(*game);
+  m_games.erase(m_games.begin() + (game - m_games.data()));
+  RebuildVisibleGames();
+}
+
 void Launcher::PerGameMenu(Game* game, bool* launch, bool* rescan)
 {
   if (!game || !launch || !rescan)
@@ -16799,11 +15897,8 @@ void Launcher::PerGameMenu(Game* game, bool* launch, bool* rescan)
         if (PromptText("Rename game", game->title, &title, false, false))
         {
           game->title = title;
-          if (!game->installed_nand)
-            game->config_override_path = EntryGameIniPath(*game);
           m_store.Set("Alias/" + game->key, title);
           MarkStoreDirty();
-          game->has_game_config = RegularFileExists(GameIniPath(*game));
         }
       }
       else if (action == GameAction::Favorite)
@@ -16816,10 +15911,12 @@ void Launcher::PerGameMenu(Game* game, bool* launch, bool* rescan)
       {
         CoverSettings(game);
       }
+#ifndef __SWITCH2__
       else if (action == GameAction::Shortcut)
       {
         CreateHomeShortcut(game);
       }
+#endif
       else if (action == GameAction::Content)
       {
         InstalledContentManager();
@@ -16882,9 +15979,8 @@ void Launcher::PerGameMenu(Game* game, bool* launch, bool* rescan)
         if (game->installed_nand && game->title_id == Titles::SYSTEM_MENU)
         {
           m_store.SetBool("Library/ShowWiiMenu", false);
-          m_store_dirty = true;
-          m_library_refresh_requested = true;
-          *rescan = true;
+          MarkStoreDirty();
+          RemoveGame(game);
           Toast("Wii Menu hidden from the game list");
           return;
         }
@@ -16904,8 +16000,8 @@ void Launcher::PerGameMenu(Game* game, bool* launch, bool* rescan)
                         [&] { result = Tools::UninstallWiiTitle(game->title_id, &error); });
             if (result == Tools::Result::Success)
             {
-              m_library_refresh_requested = true;
-              *rescan = true;
+              RemoveGame(game);
+              --m_installed_titles;
               Toast("Wii title uninstalled");
               return;
             }
@@ -16949,7 +16045,9 @@ void Launcher::PerGameMenu(Game* game, bool* launch, bool* rescan)
               m_favorites.erase(game->key);
               SaveFavorites();
               std::remove(GameIniPath(*game).c_str());
-              *rescan = true;
+              // (the title of a WAD can be installed as well, and is shown from now on)
+              m_pending_nand_reconciliation |= Lower(game->path).ends_with(".wad");
+              RemoveGame(game);
               Toast("Game deleted");
               return;
             }
@@ -16965,13 +16063,32 @@ void Launcher::PerGameMenu(Game* game, bool* launch, bool* rescan)
   }
 }
 
+// Says on a text console why there is no launcher.
+void Launcher::ShowStartupFailure()
+{
+  const std::string error = SDL_GetError();
+  Shutdown();
+  consoleInit(nullptr);
+  std::printf("Dolphin could not start.\n\n%s\n\nPress A to exit.", error.c_str());
+  consoleUpdate(nullptr);
+  PadState pad;
+  padConfigureInput(1, HidNpadStyleSet_NpadStandard);
+  padInitializeDefault(&pad);
+  while (appletMainLoop())
+  {
+    padUpdate(&pad);
+    if (padGetButtonsDown(&pad) & HidNpadButton_A)
+      break;
+    svcSleepThread(16'000'000);
+  }
+  consoleExit(nullptr);
+}
+
 bool Launcher::RunAppletInstaller()
 {
   if (!Initialize(true))
   {
-    if (m_sdl_ready)
-      SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dolphin Installer",
-                               "The SDL installer could not be initialized.", m_window);
+    ShowStartupFailure();
     return false;
   }
   enum class InstallState
@@ -17077,9 +16194,7 @@ std::optional<LaunchRequest> Launcher::Run()
 {
   if (!Initialize(false))
   {
-    if (m_sdl_ready)
-      SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dolphin Launcher",
-                               "The full SDL launcher could not be initialized.", m_window);
+    ShowStartupFailure();
     return std::nullopt;
   }
   if (!m_store.GetBool("Launcher/WiimoteFovMigrated", false))
@@ -17106,22 +16221,21 @@ std::optional<LaunchRequest> Launcher::Run()
     m_startup_message.clear();
   }
   bool launch = false;
-  // A fresh launcher selects the game played last while scan results are sorted in, until the user
-  // moves in the library.
+  // The cursor starts on the game played last, and stays there while games come in, until the user
+  // moves it.
   bool follow_last_played = true;
   std::string desired_selection_key;
   const auto select_key = [&](std::string_view key) {
-    if (key.empty())
+    const auto found = std::ranges::find_if(
+        m_visible_games, [&](std::size_t index) { return m_games[index].key == key; });
+    if (found == m_visible_games.end())
       return false;
-    for (std::size_t index = 0; index < m_visible_games.size(); ++index)
-    {
-      if (m_games[m_visible_games[index]].key == key)
-      {
-        selection = static_cast<int>(index);
-        return true;
-      }
-    }
-    return false;
+    selection = static_cast<int>(found - m_visible_games.begin());
+    return true;
+  };
+  const auto moved = [&] {
+    follow_last_played = false;
+    desired_selection_key.clear();
   };
   const auto rescan_library = [&] {
     const Game* selected = VisibleGame(selection);
@@ -17132,8 +16246,7 @@ std::optional<LaunchRequest> Launcher::Run()
 
   const auto change_tab = [&](int tab) {
     SelectLibraryTab(tab, &selection);
-    follow_last_played = false;
-    desired_selection_key.clear();
+    moved();
   };
   const auto open_settings = [&] {
     const std::vector<std::string> old_sources = m_sources;
@@ -17156,119 +16269,30 @@ std::optional<LaunchRequest> Launcher::Run()
   const auto page_library = [&](int direction) {
     selection = GridPage(selection, direction);
     m_settings_focused = false;
-    follow_last_played = false;
+    moved();
   };
 
   while (BeginFrame() && !launch && !m_pending_launch)
   {
-    if (m_library_scan)
+    // The cursor stays on its game while others come and go.
+    const Game* const selected = VisibleGame(selection);
+    if (selected && !follow_last_played && desired_selection_key.empty())
+      desired_selection_key = selected->key;
+    PumpGameScan();
+    QueueReconnectedSources();
+    RefreshUsbLibrary();
+    if (!m_library_scan && (!m_pending_scan_sources.empty() || m_pending_nand_reconciliation))
     {
-      const Game* before_pump = follow_last_played ? nullptr : VisibleGame(selection);
-      const std::string selected_key =
-          follow_last_played ? std::string{} :
-                               (before_pump ? before_pump->key : desired_selection_key);
-      PumpGameScan();
-      if (follow_last_played)
-      {
-        selection = LastPlayedIndex();
-        desired_selection_key.clear();
-      }
-      else if (!selected_key.empty() && select_key(selected_key))
-      {
-        desired_selection_key.clear();
-      }
+      m_pending_nand_reconciliation = false;
+      StartGameScan(std::exchange(m_pending_scan_sources, {}), false);
     }
-    PumpUsbInitialization();
-    PumpAutoMountShares();
+    if (follow_last_played)
+      selection = LastPlayedIndex();
+    else if (select_key(desired_selection_key) || !m_library_scan)
+      desired_selection_key.clear();
     selection = m_visible_games.empty() ?
                     0 :
                     std::clamp(selection, 0, static_cast<int>(m_visible_games.size()) - 1);
-
-    if (!m_library_scan && (!m_pending_scan_sources.empty() || m_pending_nand_reconciliation))
-    {
-      std::vector<std::string> pending = std::move(m_pending_scan_sources);
-      m_pending_scan_sources.clear();
-      m_pending_nand_reconciliation = false;
-      StartGameScan(std::move(pending), false);
-    }
-
-    const Uint32 now = SDL_GetTicks();
-    const Storage::UsbSnapshot usb_snapshot = Storage::GetUsbSnapshot();
-    if (usb_snapshot.generation != m_usb_generation)
-    {
-      m_usb_generation = usb_snapshot.generation;
-      m_usb_refresh_at = now + 350;
-    }
-    if (m_usb_refresh_at && SDL_TICKS_PASSED(now, m_usb_refresh_at))
-    {
-      m_usb_refresh_at = 0;
-      const Storage::UsbSnapshot current = Storage::GetUsbSnapshot();
-      std::unordered_map<std::string, std::string> old_roots;
-      std::unordered_map<std::string, std::string> new_roots;
-      for (const Storage::Location& location : m_usb_locations)
-        old_roots.emplace(location.id, location.path);
-      for (const Storage::Location& location : current.locations)
-        new_roots.emplace(location.id, location.path);
-
-      std::unordered_set<std::string> changed_ids;
-      for (const auto& [id, root] : new_roots)
-      {
-        const auto old = old_roots.find(id);
-        if (old == old_roots.end() ||
-            Lower(NormalizePath(old->second)) != Lower(NormalizePath(root)))
-          changed_ids.insert(id);
-      }
-      std::unordered_set<std::string> removed_ids;
-      for (const auto& [id, root] : old_roots)
-      {
-        if (!new_roots.contains(id))
-          removed_ids.insert(id);
-      }
-      for (const auto& [id, root] : new_roots)
-        m_unavailable_usb_ids.erase(id);
-      for (const std::string& id : removed_ids)
-        m_unavailable_usb_ids.insert(id);
-      m_usb_locations = current.locations;
-      RefreshConfiguredUsbSources();
-      // A reconnect can bring back the same ID and alias: the callback generation still changed, so
-      // refresh anyway.
-      if (changed_ids.empty() && removed_ids.empty())
-      {
-        for (const auto& [source, binding] : m_usb_source_bindings)
-          changed_ids.insert(binding.first);
-      }
-      for (const std::string& id : changed_ids)
-        m_unavailable_usb_ids.insert(id);
-      if (!removed_ids.empty() || !changed_ids.empty())
-      {
-        std::erase_if(m_games, [&](Game& game) {
-          if (!game.storage_id.starts_with("usb:"))
-            return false;
-          const std::string id = game.storage_id.substr(4);
-          if (!removed_ids.contains(id) && !changed_ids.contains(id))
-            return false;
-          ReleaseGameArtwork(game);
-          return true;
-        });
-        // A removed volume may have a WAD still in the worker's queue (not yet in m_games):
-        // reconcile the NAND after every removal.
-        m_pending_nand_reconciliation |= !removed_ids.empty();
-      }
-      for (const std::string& source : m_sources)
-      {
-        const auto binding = m_usb_source_bindings.find(Lower(source));
-        if (binding != m_usb_source_bindings.end() && changed_ids.contains(binding->second.first))
-          m_pending_scan_sources.push_back(source);
-      }
-      std::ranges::sort(m_pending_scan_sources);
-      m_pending_scan_sources.erase(
-          std::unique(m_pending_scan_sources.begin(), m_pending_scan_sources.end()),
-          m_pending_scan_sources.end());
-      RebuildVisibleGames();
-      selection = follow_last_played || m_visible_games.empty() ?
-                      LastPlayedIndex() :
-                      std::clamp(selection, 0, static_cast<int>(m_visible_games.size()) - 1);
-    }
 
     SDL_Event event{};
     while (!launch && !m_pending_launch && m_running && PollEvent(&event))
@@ -17306,12 +16330,12 @@ std::optional<LaunchRequest> Launcher::Run()
               selection + step * (m_library_view == LibraryView::Recent ? 1 : GridColumns()), 0,
               count - 1);
         m_settings_focused = false;
-        follow_last_played = false;
+        moved();
         continue;
       }
       if (touch == TouchKind::Tap)
       {
-        follow_last_played = false;
+        moved();
         const int header = LibraryHeaderHit(touch_x, touch_y);
         if (header >= 0)
         {
@@ -17342,7 +16366,7 @@ std::optional<LaunchRequest> Launcher::Run()
       const SDL_Keycode key = event.type == SDL_KEYDOWN ? event.key.keysym.sym : SDLK_UNKNOWN;
       if (button < 0 && event.type != SDL_KEYDOWN)
         continue;
-      follow_last_played = false;
+      moved();
       const bool recent = m_library_view == LibraryView::Recent;
       if (button == SDL_CONTROLLER_BUTTON_DPAD_LEFT || button == SDL_CONTROLLER_BUTTON_DPAD_RIGHT)
       {
@@ -17395,7 +16419,8 @@ std::optional<LaunchRequest> Launcher::Run()
         else if (!launch && !m_pending_launch)
         {
           SortGames();
-          selection = VisibleIndexForKey(selected_key);
+          // (a game that was deleted leaves its place to the next)
+          select_key(selected_key);
         }
         BeginScreenFx();
       }
@@ -17435,8 +16460,7 @@ std::optional<LaunchRequest> Launcher::Run()
       break;
     PollUpdateNotification();
     RenderGrid(selection);
-    // Keep repainting while a scan is streaming games in, so the grid fills in front of the user.
-    WaitForNextFrame(m_library_scan != nullptr);
+    WaitForNextFrame(m_library_scan || !m_pending_scan_sources.empty());
   }
 
   if (m_user_exit_requested)
@@ -17520,10 +16544,8 @@ bool LaunchEmbeddedRuntime(const std::string& launcher_path, const LaunchRequest
   return launcher.LaunchEmbeddedRuntime(launcher_path, request, error);
 }
 
-bool RunAppletInstaller(std::string launcher_path)
+bool RunAppletInstaller()
 {
-  if (!launcher_path.empty())
-    Forwarder::SetSelfPath(std::move(launcher_path));
   Launcher launcher({}, {});
   return launcher.RunAppletInstaller();
 }
@@ -17673,8 +16695,7 @@ bool ResolveLibraryLaunchPath(std::string_view library_id, const std::string& fa
     }
   }
 
-  // A stable shortcut never falls back to its embedded path when the ID is invalid, missing or
-  // retired: its umsN: alias may belong to another drive now.
+  // Its own path can belong to another drive now (umsN: aliases change).
   if (!library_id.empty() && (!valid_id || !record_found || retired))
     return false;
 
@@ -17686,8 +16707,7 @@ bool ResolveLibraryLaunchPath(std::string_view library_id, const std::string& fa
     std::string relative =
         slash == std::string::npos ? std::string{} : canonical_path.substr(slash + 1);
 
-    // CurrentPath keeps the case, the canonical identity does not: reuse its path under the old
-    // umsN: root when the relative name matches.
+    // (with its case, which canonical_path has lost)
     const std::size_t current_colon = current_path.find(':');
     if (current_colon != std::string::npos)
     {
@@ -17698,8 +16718,7 @@ bool ResolveLibraryLaunchPath(std::string_view library_id, const std::string& fa
         relative = std::move(current_relative);
     }
 
-    // No fallback to the embedded umsN: alias when the volume is known: another disk can inherit
-    // it, with a file of the same name.
+    // Not at the shortcut's umsN: alias: that can be another drive now.
     if (volume_id.empty() || relative.starts_with('/') ||
         relative.find("../") != std::string::npos || relative == ".." || !Storage::InitializeUsb())
       return false;
@@ -17751,8 +16770,7 @@ bool ResolveLibraryLaunchPath(std::string_view library_id, const std::string& fa
     return PathAtOrBelow(candidate, root) && try_path(candidate);
   }
 
-  // SD paths are stable but can be case-sensitive: the current path first, then records from before
-  // CurrentPath.
+  // (records from before CurrentPath only have the lower-case one)
   if (try_path(current_path) || try_path(canonical_path))
     return true;
   return try_path(fallback_path);
