@@ -7,6 +7,7 @@
 #include "Common/EnumMap.h"
 #include "Common/FileUtil.h"
 #include "Common/Image.h"
+#include "Common/Logging/Log.h"
 #include "Common/WoPlayDisplay.h"
 #include "Common/Profiler.h"
 #include "Common/Timer.h"
@@ -36,6 +37,7 @@
 #include <inttypes.h>
 #include <atomic>
 #include <mutex>
+#include <utility>
 
 #include <imgui.h>
 #ifndef __SWITCH__
@@ -486,33 +488,61 @@ void OnScreenUI::DrawChallengesAndLeaderboards()
 #endif  // USE_RETRO_ACHIEVEMENTS
 }
 
+static std::unique_ptr<AbstractTexture> LoadWoPlayOverlay(const WoPlay::Display& view)
+{
+  const auto upload = [](const u8* pixels, u32 width, u32 height) {
+    auto texture = g_gfx->CreateTexture(
+        TextureConfig(width, height, 1, 1, 1, AbstractTextureFormat::RGBA8, 0,
+                      AbstractTextureType::Texture_2DArray),
+        "WoPlay overlay");
+    if (texture)
+      texture->Load(0, width, height, width, pixels, sizeof(u32) * width * height);
+    return texture;
+  };
+
+  // Use the same decoder as the WoPlay menu, including transparent WebP overlays.
+  if (view.loader.load && view.loader.release)
+  {
+    int width = 0, height = 0;
+    std::unique_ptr<u8, decltype(view.loader.release)> pixels(
+        view.loader.load(view.overlay.c_str(), &width, &height), view.loader.release);
+    if (!pixels || width <= 0 || height <= 0 || width > 4096 || height > 4096)
+      return {};
+    return upload(pixels.get(), width, height);
+  }
+
+  // Compatibility with Windows bridges predating the overlay API.
+  std::string bytes;
+  Common::UniqueBuffer<u8> pixels;
+  u32 width, height;
+  if (!File::ReadFileToString(view.overlay, bytes) ||
+      !Common::LoadPNG({reinterpret_cast<const u8*>(bytes.data()), bytes.size()}, &pixels, &width,
+                       &height))
+    return {};
+  return upload(pixels.data(), width, height);
+}
+
 void OnScreenUI::DrawWoPlayOverlay()
 {
   const auto view = WoPlay::display.load();
-  if (!view)
-    return;
-  if (m_overlay_path != view->overlay)
+  if (view != m_overlay_view)
   {
-    m_overlay.reset();
-    m_overlay_path = view->overlay;
-    if (m_overlay_path.empty())
-      return;
-    std::string bytes;
-    Common::UniqueBuffer<u8> pixels;
-    u32 width, height;
-    if (!File::ReadFileToString(m_overlay_path, bytes) ||
-        !Common::LoadPNG({reinterpret_cast<const u8*>(bytes.data()), bytes.size()}, &pixels,
-                         &width, &height))
+    // Retry a failed load on the next settings change, never once per frame.
+    const auto previous = std::exchange(m_overlay_view, view);
+    if (!view || view->overlay.empty())
+      m_overlay.reset();
+    else if (!m_overlay || !previous || previous->overlay != view->overlay)
     {
-      OSD::AddMessage("Could not load overlay PNG");
-      return;
+      m_overlay.reset();
+      m_overlay = LoadWoPlayOverlay(*view);
+      if (!m_overlay)
+      {
+        WARN_LOG_FMT(VIDEO, "WoPlay overlay load failed: {}", view->overlay);
+        OSD::AddMessage("Could not load overlay image");
+      }
     }
-    m_overlay = g_gfx->CreateTexture(TextureConfig(width, height, 1, 1, 1,
-        AbstractTextureFormat::RGBA8, 0, AbstractTextureType::Texture_2DArray));
-    if (m_overlay)
-      m_overlay->Load(0, width, height, width, pixels.data(), pixels.size());
   }
-  if (!m_overlay)
+  if (!view || !m_overlay)
     return;
   const ImVec2 size = ImGui::GetIO().DisplaySize;
   const float fit = std::min(size.x / m_overlay->GetWidth(), size.y / m_overlay->GetHeight());

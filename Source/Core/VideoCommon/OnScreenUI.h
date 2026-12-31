@@ -19,6 +19,11 @@ class AbstractTexture;
 class AbstractPipeline;
 struct ImTextureData;
 
+namespace WoPlay
+{
+struct Display;
+}
+
 namespace VideoCommon
 {
 // Runs on the video thread inside the active ImGui frame.
@@ -70,7 +75,7 @@ public:
 private:
   void DrawDebugText();
   void DrawWoPlayOverlay();
-  std::string m_overlay_path;
+  std::shared_ptr<const WoPlay::Display> m_overlay_view;
   std::unique_ptr<AbstractTexture> m_overlay;
   void DrawChallengesAndLeaderboards();
   void UpdateImguiTexture(ImTextureData* tex);

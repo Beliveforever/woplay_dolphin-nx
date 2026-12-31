@@ -1270,7 +1270,7 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
     if (wo_nx_active())
     {
       WoPlay::ConfigureSession(wo_option, system.IsWii());
-      WoPlay::UpdateMenuOptions(wo_option);
+      WoPlay::UpdateMenuOptions(wo_option, {wo_load_overlay_rgba, std::free});
     }
 #endif
     if (Config::Get(Config::MAIN_GFX_BACKEND) == "Deko3D")
@@ -1397,7 +1397,15 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
   {
     WoPlay::InitDiscs(wo_rom(), wo_disc_path);
     wo_nx_disc(WoPlay::current_disc);
-    wo_nx_dolphin_id(SConfig::GetInstance().GetGameID().c_str());
+    const auto id = SConfig::GetInstance().GetGameID();
+    wo_nx_dolphin_id(id.c_str());
+    const bool sideways = runtime_controllers.is_wii &&
+                          (id == "RFEJ01" || id == "RFEE01" || id == "RFEP01") &&
+                          WoPlay::PortMode(wo_option, true, 0) == "nunchuk" &&
+                          !wo_has_game_option("WiiPort1");
+    ciface::Switch::SetWoPlaySidewaysButtons(sideways);
+    if (sideways)
+      woplay_core_log(2, "dolphin", "Radiant Dawn: sideways Remote, A=2 B=1");
     refresh_slots();
   }
 #endif
@@ -1544,7 +1552,7 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
     {
       if (wo_nx_take_settings_changed())
       {
-        WoPlay::UpdateMenuOptions(wo_option);
+        WoPlay::UpdateMenuOptions(wo_option, {wo_load_overlay_rgba, std::free});
         const bool enabled = std::string_view(wo_option("MAIN_ENABLE_CHEATS", "0")) == "1";
         if (enabled != Config::Get(Config::MAIN_ENABLE_CHEATS))
           DolphinSwitch::RuntimeOverlay::ToggleCheatsForSession();

@@ -16,12 +16,13 @@
 
 namespace WoPlay
 {
-inline void UpdateMenuOptions(Option option)
+inline void UpdateMenuOptions(Option option, OverlayLoader loader)
 {
   auto view = std::make_shared<Display>();
   if (std::string_view(option("overlayEnabled", "false")) == "true")
   {
     view->overlay = option("overlayPath", "");
+    view->loader = loader;
     view->above = std::string_view(option("overlayLayer", "above")) == "above";
   }
   if (std::string_view(option("GFX_ASPECT_RATIO", "0")) == "custom")

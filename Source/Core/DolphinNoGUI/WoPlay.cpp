@@ -36,6 +36,7 @@ namespace WoPlay
 namespace
 {
 const WoDesktop* api;
+OverlayLoader overlay_loader;
 std::atomic_bool presented;
 Common::EventHook hook;
 
@@ -133,7 +134,7 @@ std::string Expression(const std::string& binding, int player)
 
 void Settings()
 {
-  UpdateMenuOptions(api->option);
+  UpdateMenuOptions(api->option, overlay_loader);
   Config::SetCurrent(Config::GFX_EFB_SCALE, std::clamp(std::atoi(api->option("Resolution", "1")), 1, 6));
   Config::SetCurrent(Config::GFX_SHOW_FPS, std::string_view(api->option("ShowFPS", "0")) == "1");
   const auto dir = File::GetUserPath(D_CONFIG_IDX);
@@ -261,6 +262,11 @@ bool Open(std::vector<std::string>& args)
   auto open = reinterpret_cast<OpenFunction>(GetProcAddress(dll, "wo_dolphin_open_v4"));
   if (!open || !(api = open()))
     return false;
+  // Older v4 bridges only support the built-in PNG fallback.
+  overlay_loader.load = reinterpret_cast<decltype(overlay_loader.load)>(
+      GetProcAddress(dll, "wo_dolphin_load_overlay"));
+  overlay_loader.release = reinterpret_cast<decltype(overlay_loader.release)>(
+      GetProcAddress(dll, "wo_dolphin_free_overlay"));
   InitDiscs(api->rom(), api->disc);
   args.insert(args.end(), {"-p", "win32", "-u", api->user(), "-e", api->rom()});
   return true;

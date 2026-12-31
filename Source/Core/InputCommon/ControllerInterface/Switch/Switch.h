@@ -41,6 +41,9 @@ std::string_view GetJoyConLayoutName(JoyConLayout layout);
 
 // libnx's PadState helper does not merge the NSO controller state lifos.
 void UpdatePadState(PadState* pad);
+#ifndef __SWITCH2__
+void SetWoPlaySidewaysButtons(bool enabled);
+#endif
 TouchscreenState GetTouchscreenState();
 }
 }  // namespace ciface

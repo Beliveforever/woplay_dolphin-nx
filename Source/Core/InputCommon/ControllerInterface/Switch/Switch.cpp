@@ -32,6 +32,36 @@
 
 namespace ciface::Switch
 {
+#ifndef __SWITCH2__
+static std::atomic_bool s_woplay_sideways_buttons{false};
+
+void SetWoPlaySidewaysButtons(bool enabled)
+{
+  s_woplay_sideways_buttons.store(enabled, std::memory_order_relaxed);
+}
+
+// Apply after WoPlay bindings. A Wii title change reloads the Remote profile,
+// so editing its temporary bindings during boot would be lost.
+static u64 SidewaysButtons(u64 buttons)
+{
+  constexpr u64 mask = HidNpadButton_A | HidNpadButton_B | HidNpadButton_X |
+                       HidNpadButton_Left | HidNpadButton_Right | HidNpadButton_Up | HidNpadButton_Down;
+  u64 result = buttons & ~mask;
+  const auto map = [&](u64 from, u64 to) {
+    if (buttons & from)
+      result |= to;
+  };
+  map(HidNpadButton_A, HidNpadButton_B);  // Wii 2
+  map(HidNpadButton_B, HidNpadButton_X);  // Wii 1
+  map(HidNpadButton_X, HidNpadButton_A);  // Wii A
+  map(HidNpadButton_Left, HidNpadButton_Up);
+  map(HidNpadButton_Right, HidNpadButton_Down);
+  map(HidNpadButton_Up, HidNpadButton_Right);
+  map(HidNpadButton_Down, HidNpadButton_Left);
+  return result;
+}
+#endif
+
 namespace
 {
 constexpr std::size_t PLAYER_COUNT = 4;
@@ -428,7 +458,12 @@ public:
     u64 buttons = padGetButtons(&m_pad);
 #ifndef __SWITCH2__
     if (wo_nx_active())
-      return wo_nx_paused() ? 0 : wo_nx_player_buttons(m_npad_id - HidNpadIdType_No1, buttons);
+    {
+      const unsigned player = m_npad_id - HidNpadIdType_No1;
+      buttons = wo_nx_player_buttons(player, buttons);
+      return player == 0 && s_woplay_sideways_buttons.load(std::memory_order_relaxed) ?
+                 SidewaysButtons(buttons) : buttons;
+    }
 #endif
     if (!m_filter_runtime_overlay_chord)
       return buttons;

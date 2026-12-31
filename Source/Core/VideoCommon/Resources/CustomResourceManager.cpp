@@ -30,6 +30,8 @@ void CustomResourceManager::Initialize()
 
 void CustomResourceManager::Shutdown()
 {
+  m_xfb_event.reset();
+  m_worker_thread.Shutdown();
   if (m_async_shader_compiler)
   {
     m_async_shader_compiler->StopWorkerThreads();
@@ -37,12 +39,15 @@ void CustomResourceManager::Shutdown()
   }
 
   m_asset_cache.Shutdown();
-  m_worker_thread.Shutdown();
   Reset();
+  m_async_shader_compiler.reset();
 }
 
 void CustomResourceManager::Reset()
 {
+  // Drain outstanding work before releasing its resources. Starting a new worker
+  // here would leave its stack borrowed when Switch returns to the NRO loader.
+  m_worker_thread.WaitForCompletion();
   m_draw_material_resources.clear();
   m_postprocessing_material_resources.clear();
   m_shader_resources.clear();
@@ -56,7 +61,6 @@ void CustomResourceManager::Reset()
 
   m_asset_cache.Reset();
   m_texture_pool.Reset();
-  m_worker_thread.Reset("resource-worker");
 }
 
 void CustomResourceManager::MarkAssetDirty(const CustomAssetLibrary::AssetID& asset_id)

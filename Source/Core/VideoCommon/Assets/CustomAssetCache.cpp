@@ -30,9 +30,9 @@ void CustomAssetCache::Initialize()
 
 void CustomAssetCache::Shutdown()
 {
-  Reset();
-
   m_asset_loader.Shutdown();
+  // Reset preserves the current worker count, which is now zero.
+  Reset();
 }
 
 void CustomAssetCache::Reset()
