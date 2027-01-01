@@ -9,6 +9,7 @@
 #include "Common/ChunkFile.h"
 #include "Common/Logging/Log.h"
 #include "Common/MsgHandler.h"
+#include "Common/WoPlayResolution.h"
 #include "Core/Config/GraphicsSettings.h"
 #include "Core/System.h"
 #include "VideoCommon/AbstractFramebuffer.h"
@@ -185,19 +186,19 @@ FramebufferManager::ConvertEFBRectangle(const MathUtil::Rectangle<int>& rc) cons
   return result;
 }
 
-unsigned int FramebufferManager::GetEFBScale() const
+float FramebufferManager::GetEFBScale() const
 {
   return m_efb_scale;
 }
 
 int FramebufferManager::EFBToScaledX(int x) const
 {
-  return x * static_cast<int>(m_efb_scale);
+  return static_cast<int>(x * m_efb_scale);
 }
 
 int FramebufferManager::EFBToScaledY(int y) const
 {
-  return y * static_cast<int>(m_efb_scale);
+  return static_cast<int>(y * m_efb_scale);
 }
 
 float FramebufferManager::EFBToScaledXf(float x) const
@@ -214,6 +215,8 @@ std::tuple<u32, u32> FramebufferManager::CalculateTargetSize(int efb_scale)
 {
   if (efb_scale == EFB_SCALE_AUTO_INTEGRAL)
     m_efb_scale = g_presenter->AutoIntegralScale();
+  else if (efb_scale == WoPlay::SCALE_3_OVER_2)
+    m_efb_scale = 1.5f;
   else
     m_efb_scale = efb_scale;
 
@@ -221,8 +224,8 @@ std::tuple<u32, u32> FramebufferManager::CalculateTargetSize(int efb_scale)
   if (max_size < EFB_WIDTH * m_efb_scale)
     m_efb_scale = max_size / EFB_WIDTH;
 
-  u32 new_efb_width = std::max(EFB_WIDTH * static_cast<int>(m_efb_scale), 1u);
-  u32 new_efb_height = std::max(EFB_HEIGHT * static_cast<int>(m_efb_scale), 1u);
+  u32 new_efb_width = std::max(EFBToScaledX(EFB_WIDTH), 1);
+  u32 new_efb_height = std::max(EFBToScaledY(EFB_HEIGHT), 1);
 
   return std::make_tuple(new_efb_width, new_efb_height);
 }
@@ -288,6 +291,12 @@ bool FramebufferManager::CreateEFBFramebuffer(int efb_scale)
     if (!m_efb_depth_resolve_framebuffer)
       return false;
   }
+
+  // Switch strips the general video macros. Report successful allocations
+  // through the registered logger on both WoPlay hosts.
+  Common::Log::GenericLogFmt<3>(Common::Log::LogLevel::LINFO, Common::Log::LogType::VIDEO,
+                                __FILE__, __LINE__, FMT_STRING("Internal resolution: {}x{} ({}x)"),
+                                GetEFBWidth(), GetEFBHeight(), GetEFBScale());
 
   // Clear the renderable textures out.
   g_gfx->SetAndClearFramebuffer(m_efb_framebuffer.get(), {{0.0f, 0.0f, 0.0f, 0.0f}},

@@ -7,6 +7,7 @@
 #include <type_traits>
 
 #include "Common/Config/Config.h"
+#include "Common/WoPlayResolution.h"
 #include "Core/Config/GraphicsSettings.h"
 #include "Core/Config/MainSettings.h"
 #include "Core/Config/WiimoteSettings.h"
@@ -53,7 +54,7 @@ inline void ConfigureSession(Option option, bool wii)
       Config::SetCurrent(Config::GetInfoForWiimoteSource(i), mode == "gc" || mode == "off" ?
                              WiimoteSource::None : WiimoteSource::Emulated);
   }
-  Apply(option, "Resolution", Config::GFX_EFB_SCALE);
+  Config::SetCurrent(Config::GFX_EFB_SCALE, ParseResolution(option("Resolution", "1")));
   Apply(option, "ShowFPS", Config::GFX_SHOW_FPS);
   Apply(option, "GFX_ASPECT_RATIO", Config::GFX_ASPECT_RATIO);
   Apply(option, "GFX_VSYNC", Config::GFX_VSYNC);

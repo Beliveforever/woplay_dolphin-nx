@@ -1386,6 +1386,7 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
   });
 
 #ifndef __SWITCH2__
+  bool pause_for_woplay_menu = false;
   const auto refresh_slots = [] {
     unsigned mask = 0;
     for (int i = 1; i <= 10; ++i)
@@ -1399,6 +1400,10 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
     wo_nx_disc(WoPlay::current_disc);
     const auto id = SConfig::GetInstance().GetGameID();
     wo_nx_dolphin_id(id.c_str());
+    // Path of Radiance can lose FIFO sync if the CPU keeps running while the
+    // Vulkan presentation thread is occupied by the WoPlay menu.
+    pause_for_woplay_menu = system.IsDualCoreMode() &&
+                            (id == "GFEJ01" || id == "GFEE01" || id == "GFEP01");
     const bool sideways = runtime_controllers.is_wii &&
                           (id == "RFEJ01" || id == "RFEE01" || id == "RFEP01") &&
                           WoPlay::PortMode(wo_option, true, 0) == "nunchuk" &&
@@ -1553,6 +1558,16 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
       if (wo_nx_take_settings_changed())
       {
         WoPlay::UpdateMenuOptions(wo_option, {wo_load_overlay_rgba, std::free});
+        const int resolution = WoPlay::ParseResolution(wo_option("Resolution", "1"));
+        if (resolution != Config::Get(Config::GFX_EFB_SCALE))
+          Config::SetCurrent(Config::GFX_EFB_SCALE, resolution);
+        const bool show_fps = std::string_view(wo_option("ShowFPS", "0")) == "1";
+        if (show_fps != Config::Get(Config::GFX_SHOW_FPS))
+        {
+          DolphinSwitch::RuntimeOverlay::ToggleFPSForSession();
+          const bool active = Config::Get(Config::GFX_SHOW_FPS);
+          woplay_core_log(1, "dolphin", active ? "FPS display enabled" : "FPS display disabled");
+        }
         const bool enabled = std::string_view(wo_option("MAIN_ENABLE_CHEATS", "0")) == "1";
         if (enabled != Config::Get(Config::MAIN_ENABLE_CHEATS))
           DolphinSwitch::RuntimeOverlay::ToggleCheatsForSession();
@@ -1743,7 +1758,14 @@ SessionResult RunGameSession(const DolphinSwitch::LaunchRequest& request,
     }
     previous_overlay_visible = now_overlay_visible;
 
-    UpdateSessionPauseState(system, s_host_focused.load(std::memory_order_acquire), user_paused,
+    bool allow_emulation = s_host_focused.load(std::memory_order_acquire);
+#ifndef __SWITCH2__
+    // Share pause ownership with focus changes so closing the menu in the
+    // background never resumes a title that should remain paused.
+    if (pause_for_woplay_menu && wo_nx_paused())
+      allow_emulation = false;
+#endif
+    UpdateSessionPauseState(system, allow_emulation, user_paused,
                             now_overlay_visible || pause_after_render_generation.has_value(),
                             &lifecycle_owned_pause);
 

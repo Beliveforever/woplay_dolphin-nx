@@ -135,7 +135,7 @@ std::string Expression(const std::string& binding, int player)
 void Settings()
 {
   UpdateMenuOptions(api->option, overlay_loader);
-  Config::SetCurrent(Config::GFX_EFB_SCALE, std::clamp(std::atoi(api->option("Resolution", "1")), 1, 6));
+  Config::SetCurrent(Config::GFX_EFB_SCALE, ParseResolution(api->option("Resolution", "1")));
   Config::SetCurrent(Config::GFX_SHOW_FPS, std::string_view(api->option("ShowFPS", "0")) == "1");
   const auto dir = File::GetUserPath(D_CONFIG_IDX);
   File::CreateFullPath(dir);

@@ -430,9 +430,12 @@ void UpdateBoundingBox(float2 rawpos) {{
   // avoiding EFB copy buffer overflow in affected games.
   //
   // For a more detailed explanation, see https://dolp.in/pr9801
-  int2 int_efb_scale = iround(1.0 / {efb_scale}.xy);
-  if (int(rawpos.x) % int_efb_scale.x != int_efb_scale.x >> 1 ||
-      int(rawpos.y) % int_efb_scale.y != int_efb_scale.y >> 1)  // right shift for fast divide by two
+  // Project native pixel centers to the host target before rounding. A 1.5x
+  // target alternates between one and two host pixels per native pixel.
+  float2 native_center = floor(rawpos * {efb_scale}.xy) + 0.5;
+  float2 host_scale = round(2.0 / {efb_scale}.xy) * 0.5;
+  int2 host_center = int2(native_center * host_scale);
+  if (int(rawpos.x) != host_center.x || int(rawpos.y) != host_center.y)
   {{
     return;
   }}

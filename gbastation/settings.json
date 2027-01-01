@@ -6,7 +6,7 @@
       "name": "画面",
       "sections": [
         {
-          "title": "Vulkan · 重新启动游戏后生效",
+          "title": "Vulkan · 返回游戏后生效",
           "options": [
             {
               "key": "Resolution",
@@ -17,6 +17,10 @@
                 {
                   "value": "1",
                   "label": "1× 原生"
+                },
+                {
+                  "value": "1.5",
+                  "label": "1.5×"
                 },
                 {
                   "value": "2",
@@ -55,7 +59,12 @@
                   "label": "开启"
                 }
               ]
-            },
+            }
+          ]
+        },
+        {
+          "title": "Vulkan · 重新启动游戏后生效",
+          "options": [
             {
               "key": "GFX_ASPECT_RATIO",
               "label": "画面比例",
